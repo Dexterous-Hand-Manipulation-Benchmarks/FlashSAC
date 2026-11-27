@@ -141,16 +141,15 @@ class DexJocoFlashSACWrapper(gym.Env[Any, Any]):
         return obs, reward, terminated, truncated, infos
 
     def _episode_means(self, pool_info: Mapping[str, Any]) -> tuple[EpisodeMean, ...]:
-        """Per metric the mean over the episodes that ended in this step; nothing when none did."""
-        num_ended = int(pool_info["_final_obs"].sum())
-        if num_ended == 0:
-            return ()
-        return tuple(
-            EpisodeMean(
-                EPISODE_LOG_METRICS.get(name, f"{PROGRESS_METRIC_PREFIX}{name}"), values.nanmean().item(), num_ended
-            )
-            for name, values in pool_info["log"].items()
-        )
+        """Per metric the mean over the episodes that ended in this step, weighted by how many have a value: an
+        episode that ended before its first step has NaN progress (`no_progress`) but a success and a length."""
+        means: list[EpisodeMean] = []
+        for name, values in pool_info["log"].items():
+            episodes = int((~values.isnan()).sum())
+            if episodes > 0:
+                metric = EPISODE_LOG_METRICS.get(name, f"{PROGRESS_METRIC_PREFIX}{name}")
+                means.append(EpisodeMean(metric, values.nanmean().item(), episodes))
+        return tuple(means)
 
     def close(self) -> None:
         self.pool.close()
