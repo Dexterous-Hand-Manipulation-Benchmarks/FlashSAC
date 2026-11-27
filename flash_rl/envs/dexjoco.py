@@ -1,14 +1,24 @@
+import json
+import subprocess
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 import gymnasium as gym
 import numpy as np
 import torch
+from omegaconf import DictConfig, OmegaConf
+
+from flash_rl.envs.dexmachina import RUN_CONFIG_FILENAME
 
 if TYPE_CHECKING:
+    from dexjoco_bench.eval_protocol import EvalScene
+    from dexjoco_bench.evaluation import Policy
     from dexjoco_bench.pool import DexJocoVecEnv
     from dexjoco_bench.spec import TaskSpec
+
+    from flash_rl.agents.base_agent import BaseAgent
 
 # Names under which the wrapper reports the ended episodes, with the prefixes FlashSAC's logger keeps. They follow the
 # train/ and env/ convention of DexMachina's metrics (named in flash_rl/envs/dexmachina.py, TRACKING_METRICS). Not
@@ -17,6 +27,16 @@ SUCCESS_METRIC = "train/success"
 EPISODE_LENGTH_METRIC = "train/ep_length"
 NAN_RATE_METRIC = "train/nan_rate"
 PROGRESS_METRIC_PREFIX = "env/"
+# Evaluation metrics: the dexjoco ones are not mapped to DexMachina's metrics by the benchmark logger (success_rate,
+# eval/success_5cm are); return and length use the shared names.
+EVAL_SUCCESS_METRIC = "eval/dexjoco_success"
+EVAL_SUCCESS_CI_LOW_METRIC = "eval/dexjoco_success_ci_low"
+EVAL_SUCCESS_CI_HIGH_METRIC = "eval/dexjoco_success_ci_high"
+EVAL_RETURN_METRIC = "eval/return"
+EVAL_EPISODE_LENGTH_METRIC = "eval/ep_length"
+EVAL_DIVERGED_METRIC = "eval/diverged"
+# Written next to config.yaml: the commits of dexjoco_bench in this process and in the workers' environment.
+VERSIONS_FILENAME = "dexjoco_versions.json"
 # Keys of the pool's info["log"] that are not task progress, and the metric each is reported as.
 EPISODE_LOG_METRICS = {"success": SUCCESS_METRIC, "episode_length": EPISODE_LENGTH_METRIC, "nan": NAN_RATE_METRIC}
 
@@ -30,18 +50,16 @@ class EpisodeMean:
     episodes: int
 
 
-class EvaluationPoolMissing:
-    """Stands in for the evaluation and recording env until DexJoCo has its own evaluation pool."""
+class RecordingUnsupported:
+    """Stands in for the recording env: DexJoCo has no camera in the workers, so no video can be recorded."""
 
     def close(self) -> None:
         """Nothing was built, so train.py's closing of every env has nothing to do."""
 
     def __getattr__(self, name: str) -> NoReturn:
         raise NotImplementedError(
-            f"DexJoCo evaluation needs its own evaluation pool, which is not built yet (used: {name!r}). Evaluating "
-            "on the training pool would corrupt its n-step windows, the reward normaliser's state, the env-step "
-            "count and the training scene seeds. There is no fix yet; a later change builds "
-            "the pool, and train.py evaluates once before training starts, so DexJoCo runs stop here until then."
+            f"DexJoCo cannot record videos (used: {name!r}): its workers render nothing. Recording is switched off "
+            "with num_record_episodes=0, which configs/env/dexjoco.yaml sets; remove any override of it."
         )
 
 
@@ -167,3 +185,171 @@ def make_dexjoco_env(config: DexJocoEnvConfig, device: str) -> DexJocoFlashSACWr
     except ValueError:
         pool.close()
         raise
+
+
+@dataclass(frozen=True, slots=True)
+class PackageState:
+    """The commit of the checkout a dexjoco_bench import comes from, and whether it has uncommitted changes."""
+
+    sha: str
+    dirty: bool
+
+
+def _git(directory: Path, *arguments: str) -> str:
+    result = subprocess.run(["git", "-C", str(directory), *arguments], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"git {' '.join(arguments)} failed in {directory} ({result.stderr.strip()}). dexjoco_bench has to be "
+            "installed editable from its git checkout, so that the run can record which commit it trained on: "
+            "install it with `uv pip install -e <checkout>` (or as a path source with editable = true)."
+        )
+    return result.stdout.strip()
+
+
+def _package_state(package_directory: Path) -> PackageState:
+    return PackageState(
+        _git(package_directory, "rev-parse", "HEAD"), bool(_git(package_directory, "status", "--porcelain", "."))
+    )
+
+
+def dexjoco_bench_states(worker_python: str) -> tuple[PackageState, PackageState]:
+    """The state of dexjoco_bench in this process (the client) and in the interpreter that runs the workers."""
+    import dexjoco_bench  # noqa: PLC0415  (optional dependency)
+
+    client = _package_state(Path(dexjoco_bench.__file__).parent)
+    reported = subprocess.run(
+        [worker_python, "-c", "import dexjoco_bench; print(dexjoco_bench.__file__)"],
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    if reported.returncode != 0:
+        raise RuntimeError(
+            f"{worker_python} cannot import dexjoco_bench ({reported.stderr.strip()}). env.worker_python must be the "
+            "interpreter of the environment where dexjoco_bench is installed with its sim extra."
+        )
+    worker = _package_state(Path(reported.stdout.strip()).parent)
+    if worker.sha != client.sha:
+        raise RuntimeError(
+            f"the client runs dexjoco_bench at {client.sha[:12]} but the workers at {worker.sha[:12]}. The factory and "
+            "the reward are pickled by module path and the messages must match, so both sides need the same commit. "
+            "Check out the same commit in both environments."
+        )
+    return client, worker
+
+
+def save_run_files(cfg: DictConfig, config: DexJocoEnvConfig, directory: Path) -> None:
+    """Writes the resolved config.yaml and the dexjoco_bench commits next to the run's checkpoints."""
+    client, worker = dexjoco_bench_states(config.worker_python)
+    directory.mkdir(parents=True, exist_ok=True)
+    OmegaConf.save(cfg, directory / RUN_CONFIG_FILENAME, resolve=True)
+    (directory / VERSIONS_FILENAME).write_text(
+        json.dumps({"client": asdict(client), "worker": asdict(worker)}, indent=2)
+    )
+
+
+def check_env_step_count(num_env_steps: int, num_train_envs: int) -> None:
+    """Raises unless the run's env steps are whole interaction steps; the loop would silently run fewer."""
+    if num_env_steps % num_train_envs != 0:
+        raise ValueError(
+            f"num_env_steps {num_env_steps} is not a multiple of num_train_envs {num_train_envs}, so the training "
+            f"loop (int(num_env_steps / num_train_envs) interaction steps) would train "
+            f"{num_env_steps % num_train_envs} "
+            f"env steps fewer than asked. Set num_env_steps to a multiple of {num_train_envs}."
+        )
+
+
+def check_trained_env_steps(env: DexJocoFlashSACWrapper, num_interaction_steps: int) -> None:
+    """Raises unless the training pool stepped exactly the loop's env steps; evaluation pools are separate."""
+    expected = num_interaction_steps * env.num_envs
+    if env.pool.total_env_steps != expected:
+        raise ValueError(
+            f"the training pool stepped {env.pool.total_env_steps} env steps but the training loop ran {expected}. "
+            "Something else stepped the training env (evaluation must use its own pool), so the budget is not what "
+            "it says."
+        )
+
+
+class DexJocoEvaluator:
+    """Stands in for the evaluation env: builds an evaluation pool of its own for each evaluation, closed after it.
+
+    Evaluating on the training pool would corrupt its n-step windows, the reward normaliser's state, the env-step
+    count and the training scene seeds; a pool kept alive between evaluations would hold `num_eval_envs` simulators
+    (about 1.6 GB each) through the whole run.
+    """
+
+    def __init__(self, config: DexJocoEnvConfig, device: str) -> None:
+        self._config = config
+        self._device = device
+
+    @property
+    def num_final_episodes(self) -> int:
+        """The final evaluation plays every test scene of the protocol."""
+        return len(self._protocol_scenes())
+
+    def scenes(self, count: int) -> "tuple[EvalScene, ...]":
+        """The first `count` test scenes in the protocol's order (the first 50 are its first repetition)."""
+        scenes = self._protocol_scenes()
+        if not 0 < count <= len(scenes):
+            raise ValueError(
+                f"num_eval_episodes is {count}, but the protocol has {len(scenes)} test scenes for "
+                f"{self._config.task!r}. Set it between 1 and {len(scenes)}."
+            )
+        return scenes[:count]
+
+    def build_pool(self) -> "DexJocoVecEnv":
+        from dexjoco_bench.pool import DexJocoVecEnv  # noqa: PLC0415  (optional dependency)
+        from dexjoco_bench.simulation import UpstreamFactory  # noqa: PLC0415
+
+        config = self._config
+        return DexJocoVecEnv(
+            UpstreamFactory(config.task, config.hand),
+            config.worker_python,
+            config.num_eval_envs,
+            config.seed,
+            self._device,
+        )
+
+    def close(self) -> None:
+        """Nothing is kept between evaluations."""
+
+    def _protocol_scenes(self) -> "tuple[EvalScene, ...]":
+        from dexjoco_bench.eval_protocol import eval_scenes  # noqa: PLC0415  (optional dependency)
+
+        try:
+            return eval_scenes(self._config.task)
+        except FileNotFoundError as error:
+            raise RuntimeError(
+                f"the evaluation protocol file was not found ({error}). dexjoco_bench reads it from upstream's "
+                "checkout next to its own source, so it has to be installed editable from its git checkout: "
+                "`uv pip install -e <checkout>`."
+            ) from error
+
+
+def deterministic_policy(agent: "BaseAgent[Any]") -> "Policy":
+    """The agent's evaluation policy: the mean action with the frozen normaliser, whatever the scene."""
+
+    def policy(observations: torch.Tensor, scenes: object) -> torch.Tensor:
+        actions = agent.sample_actions(0, {"next_observation": observations}, training=False)
+        return torch.as_tensor(actions, dtype=torch.float32, device=observations.device)
+
+    return policy
+
+
+def evaluate_dexjoco(agent: "BaseAgent[Any]", evaluator: DexJocoEvaluator, num_episodes: int) -> dict[str, float]:
+    """Plays the first `num_episodes` test scenes on a fresh evaluation pool and reports success with its interval."""
+    from dexjoco_bench.evaluation import evaluate  # noqa: PLC0415  (optional dependency)
+
+    pool = evaluator.build_pool()
+    try:
+        result = evaluate(pool, deterministic_policy(agent), evaluator.scenes(num_episodes))
+    finally:
+        pool.close()
+    ci_low, ci_high = result.success_interval
+    episodes = result.episodes
+    return {
+        EVAL_SUCCESS_METRIC: result.success_rate,
+        EVAL_SUCCESS_CI_LOW_METRIC: ci_low,
+        EVAL_SUCCESS_CI_HIGH_METRIC: ci_high,
+        EVAL_RETURN_METRIC: sum(episode.episode_return for episode in episodes) / len(episodes),
+        EVAL_EPISODE_LENGTH_METRIC: sum(episode.steps for episode in episodes) / len(episodes),
+        EVAL_DIVERGED_METRIC: float(result.diverged),
+    }

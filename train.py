@@ -4,12 +4,15 @@ import sys
 os.environ["OMP_NUM_THREADS"] = "2"
 os.environ["MKL_NUM_THREADS"] = "2"
 os.environ["NUMEXPR_NUM_THREADS"] = "2"
+# The env group override that selects the DexJoCo env; the config is not composed yet when Genesis is imported.
+DEXJOCO_ENV_OVERRIDE = "env=dexjoco"
 os.environ["JAX_DEFAULT_MATMUL_PRECISION"] = "float32"
 os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
 os.environ["XLA_FLAGS"] = "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
 
-# Imported first on purpose: training misbehaved without it (cause not pinned down).
-import genesis as gs  # noqa: F401 (unused on purpose)
+# Imported first on purpose: training misbehaved without it (cause not pinned down). DexJoCo runs do not use Genesis.
+if DEXJOCO_ENV_OVERRIDE not in sys.argv:
+    import genesis as gs  # noqa: F401 (unused on purpose)
 
 # isort: split
 
@@ -34,6 +37,12 @@ from flash_rl.agents.base_agent import BaseAgent
 from flash_rl.common import WandbTrainerLogger, create_logger
 from flash_rl.common.torch_precision import enable_fast_matmul
 from flash_rl.envs import create_envs
+from flash_rl.envs.dexjoco import (
+    DexJocoEnvConfig,
+    check_env_step_count,
+    check_trained_env_steps,
+)
+from flash_rl.envs.dexjoco import save_run_files as save_dexjoco_run_files
 from flash_rl.envs.dexmachina import (
     TRACKING_METRICS,
     check_curriculum_saw_the_trained_steps,
@@ -151,6 +160,12 @@ def run(args: argparse.Namespace) -> None:
         check_env_step_budget(train_env, int(cfg.num_env_steps))
         refuse_resume_with_fixed_schedule(train_env, cfg.agent_load_path, cfg.buffer_load_path)
         save_run_files(cfg, train_env, Path(save_path_base))
+        if isinstance(logger, WandbTrainerLogger):
+            save_wandb_run_id(Path(save_path_base), logger.run.id)
+    elif cfg.env.env_type == "dexjoco":
+        check_env_step_count(int(cfg.num_env_steps), int(cfg.num_train_envs))
+        dexjoco_config = DexJocoEnvConfig.from_hydra(OmegaConf.to_container(cfg.env, resolve=True))
+        save_dexjoco_run_files(cfg, dexjoco_config, Path(save_path_base))
         if isinstance(logger, WandbTrainerLogger):
             save_wandb_run_id(Path(save_path_base), logger.run.id)
     if cfg.agent_load_path is not None:
@@ -398,15 +413,18 @@ def run(args: argparse.Namespace) -> None:
 
     if cfg.env.env_type == "dexmachina":
         check_curriculum_saw_the_trained_steps(train_env, int(cfg.num_interaction_steps))
+    elif cfg.env.env_type == "dexjoco":
+        check_trained_env_steps(train_env, int(cfg.num_interaction_steps))
 
-    # final evaluation
-    eval_info = evaluate(agent, eval_env, cfg.num_eval_episodes, cfg.env.env_type)
+    # final evaluation; DexJoCo's plays every test scene of its protocol
+    num_final_eval_episodes = eval_env.num_final_episodes if cfg.env.env_type == "dexjoco" else cfg.num_eval_episodes
+    eval_info = evaluate(agent, eval_env, num_final_eval_episodes, cfg.env.env_type)
     video_info = record_video(agent, record_env, cfg.num_record_episodes, cfg.env.env_type)
     logger.update_metric(**eval_info)
     logger.update_metric(**video_info)
     logger.log_metric(step=env_step)
     logger.reset()
-    if cfg.env.env_type == "dexmachina":
+    if cfg.env.env_type in ("dexmachina", "dexjoco"):
         mark_training_finished(Path(save_path_base))
 
     train_env.close()

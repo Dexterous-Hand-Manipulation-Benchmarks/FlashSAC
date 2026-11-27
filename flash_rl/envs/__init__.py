@@ -122,12 +122,13 @@ def create_envs(
         record_env = eval_env
 
     elif env_type == "dexjoco":
-        from flash_rl.envs.dexjoco import DexJocoEnvConfig, EvaluationPoolMissing, make_dexjoco_env
+        from flash_rl.envs.dexjoco import DexJocoEnvConfig, DexJocoEvaluator, RecordingUnsupported, make_dexjoco_env
 
         counts = {"seed": seed, "num_train_envs": num_train_envs, "num_eval_envs": num_eval_envs}
-        train_env = make_dexjoco_env(DexJocoEnvConfig.from_hydra({**kwargs, **counts}), kwargs["rl_device"])
-        eval_env = EvaluationPoolMissing()
-        record_env = EvaluationPoolMissing()
+        config = DexJocoEnvConfig.from_hydra({**kwargs, **counts})
+        train_env = make_dexjoco_env(config, kwargs["rl_device"])
+        eval_env = DexJocoEvaluator(config, kwargs["rl_device"])
+        record_env = RecordingUnsupported()
 
     else:
         raise NotImplementedError

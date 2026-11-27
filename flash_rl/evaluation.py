@@ -5,6 +5,7 @@ import torch
 from gymnasium.vector import VectorEnv
 
 from .agents.base_agent import BaseAgent
+from .envs.dexjoco import evaluate_dexjoco
 from .envs.dexmachina import SUCCESS_2CM_METRIC, SUCCESS_5CM_METRIC
 from .types import NDArray, Tensor
 
@@ -15,6 +16,8 @@ def evaluate(
     num_episodes: int,
     env_type: str,
 ) -> dict[str, float]:
+    if env_type == "dexjoco":
+        return evaluate_dexjoco(agent, env, num_episodes)  # pyright: ignore[reportArgumentType]
     num_envs = env.num_envs
 
     assert num_episodes % num_envs == 0, "num_episodes must be divisible by env.num_envs"

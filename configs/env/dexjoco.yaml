@@ -18,6 +18,7 @@ env:
 
   # --- DexJoCo Specific Arguments ---
   task: 'pick_bucket'
+  clip: ${.task}  # the label that train.py gives the run (the task plays the clip's role)
   hand: 'inspire'
   # Interpreter of the simulator's own environment, which runs the workers (dexjoco_bench[sim] installed); set it in
   # the run script or the git-ignored configs/local.yaml.
