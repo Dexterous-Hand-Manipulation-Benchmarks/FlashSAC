@@ -1,6 +1,6 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import gymnasium as gym
 import numpy as np
@@ -10,7 +10,8 @@ if TYPE_CHECKING:
     from dexjoco_bench.pool import DexJocoVecEnv
     from dexjoco_bench.spec import TaskSpec
 
-# Names under which the wrapper reports the ended episodes, with the prefixes FlashSAC's logger keeps. Not
+# Names under which the wrapper reports the ended episodes, with the prefixes FlashSAC's logger keeps. They follow the
+# train/ and env/ convention of DexMachina's metrics (named in flash_rl/envs/dexmachina.py, TRACKING_METRICS). Not
 # success_rate or eval/success_5cm: the benchmark logger maps those to DexMachina's metrics.
 SUCCESS_METRIC = "train/success"
 EPISODE_LENGTH_METRIC = "train/ep_length"
@@ -18,6 +19,30 @@ NAN_RATE_METRIC = "train/nan_rate"
 PROGRESS_METRIC_PREFIX = "env/"
 # Keys of the pool's info["log"] that are not task progress, and the metric each is reported as.
 EPISODE_LOG_METRICS = {"success": SUCCESS_METRIC, "episode_length": EPISODE_LENGTH_METRIC, "nan": NAN_RATE_METRIC}
+
+
+@dataclass(frozen=True, slots=True)
+class EpisodeMean:
+    """The mean of one metric over the `episodes` episodes that ended in a step, so the logger can weight it."""
+
+    metric: str
+    mean: float
+    episodes: int
+
+
+class EvaluationPoolMissing:
+    """Stands in for the evaluation and recording env until DexJoCo has its own evaluation pool."""
+
+    def close(self) -> None:
+        """Nothing was built, so train.py's closing of every env has nothing to do."""
+
+    def __getattr__(self, name: str) -> NoReturn:
+        raise NotImplementedError(
+            f"DexJoCo evaluation needs its own evaluation pool, which is not built yet (used: {name!r}). Evaluating "
+            "on the training pool would corrupt its n-step windows, the reward normaliser's state, the env-step "
+            "count and the training scene seeds. There is no fix yet; a later change builds "
+            "the pool, and train.py evaluates once before training starts, so DexJoCo runs stop here until then."
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +70,7 @@ class DexJocoEnvConfig:
             num_eval_envs=int(hydra_kwargs["num_eval_envs"]),
             seed=int(hydra_kwargs["seed"]),
         )
-        check_n_step(int(hydra_kwargs["n_step"]), bool(hydra_kwargs["use_effective_gamma"]))
+        _check_n_step(int(hydra_kwargs["n_step"]), bool(hydra_kwargs["use_effective_gamma"]))
         if not config.bootstrap_on_timeout:
             raise ValueError(
                 "agent.bootstrap_on_timeout is false, but DexJoCo ends its episodes at the horizon without a "
@@ -55,7 +80,7 @@ class DexJocoEnvConfig:
         return config
 
 
-def check_n_step(n_step: int, use_effective_gamma: bool) -> None:
+def _check_n_step(n_step: int, use_effective_gamma: bool) -> None:
     if n_step > 1 and not use_effective_gamma:
         raise ValueError(
             f"n_step is {n_step} but use_effective_gamma is false: an n-step window that ends early (success or "
@@ -105,25 +130,27 @@ class DexJocoFlashSACWrapper(gym.Env[Any, Any]):
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
         obs, reward, terminated, truncated, pool_info = self.pool.step(action)
         final_obs = pool_info["final_obs"]
-        for name, observation in (("next observation", obs), ("final_obs", final_obs)):
-            if not torch.isfinite(observation).all():
-                raise ValueError(
-                    f"the pool returned a non-finite {name}. One non-finite row in a batch corrupts the critic's "
-                    "statistics for every row, and the update's nan_to_num would hide it. The worker should turn a "
-                    "diverged simulation into a finite terminal row; fix that in dexjoco_bench."
-                )
-        infos: dict[str, Any] = {"final_obs": final_obs, "episode_info": self._episode_metrics(pool_info["log"])}
+        if not torch.isfinite(torch.stack((obs, final_obs))).all():  # one reduction, one device sync
+            name = "final_obs" if torch.isfinite(obs).all() else "next observation"
+            raise ValueError(
+                f"the pool returned a non-finite {name}. One non-finite row in a batch corrupts the critic's "
+                "statistics for every row, and the update's nan_to_num would hide it. The worker should turn a "
+                "diverged simulation into a finite terminal row; fix that in dexjoco_bench."
+            )
+        infos: dict[str, Any] = {"final_obs": final_obs, "episode_means": self._episode_means(pool_info)}
         return obs, reward, terminated, truncated, infos
 
-    def _episode_metrics(self, log: Mapping[str, torch.Tensor]) -> dict[str, float]:
-        """Mean over the episodes that ended in this step; nothing when none did (the log rows are NaN then)."""
-        metrics: dict[str, float] = {}
-        for name, values in log.items():
-            if torch.isnan(values).all():
-                continue
-            metric = EPISODE_LOG_METRICS.get(name, f"{PROGRESS_METRIC_PREFIX}{name}")
-            metrics[metric] = torch.nanmean(values).item()
-        return metrics
+    def _episode_means(self, pool_info: Mapping[str, Any]) -> tuple[EpisodeMean, ...]:
+        """Per metric the mean over the episodes that ended in this step; nothing when none did."""
+        num_ended = int(pool_info["_final_obs"].sum())
+        if num_ended == 0:
+            return ()
+        return tuple(
+            EpisodeMean(
+                EPISODE_LOG_METRICS.get(name, f"{PROGRESS_METRIC_PREFIX}{name}"), values.nanmean().item(), num_ended
+            )
+            for name, values in pool_info["log"].items()
+        )
 
     def close(self) -> None:
         self.pool.close()
