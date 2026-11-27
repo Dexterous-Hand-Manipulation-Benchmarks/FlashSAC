@@ -137,6 +137,11 @@ class WandbTrainerLogger:
                     else:
                         self.media_dict[k] = clean
 
+    def update_weighted_metric(self, name: str, value: float, weight: int) -> None:
+        """A mean over `weight` samples, which counts `weight` times in the average."""
+        if np.isfinite(value):
+            self.average_meter_dict.update(name, value, weight)
+
     def log_metric(self, step: int) -> None:
         raw_data = {}
         raw_data.update(self.average_meter_dict.averages())
@@ -187,6 +192,11 @@ class TensorboardTrainerLogger:
                     self.average_meter_dict.update(k, v)
             else:
                 self.media_dict[k] = v
+
+    def update_weighted_metric(self, name: str, value: float, weight: int) -> None:
+        """A mean over `weight` samples, which counts `weight` times in the average."""
+        if np.isfinite(value):
+            self.average_meter_dict.update(name, value, weight)
 
     def log_metric(self, step: int) -> None:
         for k, v in self.average_meter_dict.averages().items():

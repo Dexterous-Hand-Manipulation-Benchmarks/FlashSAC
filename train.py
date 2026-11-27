@@ -239,6 +239,9 @@ def run(args: argparse.Namespace) -> None:
         if "episode_info" in env_infos:
             logger.update_metric(**env_infos["episode_info"])
 
+        for episode_mean in env_infos.get("episode_means", ()):
+            logger.update_weighted_metric(episode_mean.metric, episode_mean.mean, episode_mean.episodes)
+
         episode_ended = terminateds | truncateds
         next_buffer_observations = torch.where(episode_ended[:, None], env_infos["final_obs"], next_observations)
 
