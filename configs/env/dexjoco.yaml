@@ -1,7 +1,12 @@
 # @package _global_
 # The DexJoCo training env has no camera, so training records no videos.
 num_record_episodes: 0
+# Workers of the evaluation pool (about 1.6 GB of memory each). 25 divides the 50 validation scenes of an in-training
+# evaluation and the 150 test scenes of the final one, so every worker plays the same number of episodes.
+num_eval_envs: 25
 
+# train.py skips its Genesis import only when the override is literally `env=dexjoco`, not for a config file that sets
+# env_type some other way.
 env:
   env_type: 'dexjoco'
   env_name: 'dexjoco/pick_bucket'

@@ -41,6 +41,8 @@ from flash_rl.envs.dexjoco import (
     DexJocoEnvConfig,
     check_env_step_count,
     check_trained_env_steps,
+    evaluate_dexjoco_final,
+    refuse_dirty_dexjoco,
 )
 from flash_rl.envs.dexjoco import save_run_files as save_dexjoco_run_files
 from flash_rl.envs.dexmachina import (
@@ -121,6 +123,8 @@ def run(args: argparse.Namespace) -> None:
     cfg = compose_config(args.config_path, args.config_name, args.overrides)
     if cfg.env.env_type == "dexmachina" and not args.allow_dirty_dexmachina:
         refuse_dirty_dexmachina()
+    if cfg.env.env_type == "dexjoco" and not args.allow_dirty_dexjoco:
+        refuse_dirty_dexjoco(cfg.env.worker_python)
 
     hand_name = getattr(cfg.env, "hand", "unknown_hand") if hasattr(cfg, "env") else "unknown_hand"
     clip_name = getattr(cfg.env, "clip", "unknown_clip") if hasattr(cfg, "env") else "unknown_clip"
@@ -416,9 +420,11 @@ def run(args: argparse.Namespace) -> None:
     elif cfg.env.env_type == "dexjoco":
         check_trained_env_steps(train_env, int(cfg.num_interaction_steps))
 
-    # final evaluation; DexJoCo's plays every test scene of its protocol
-    num_final_eval_episodes = eval_env.num_final_episodes if cfg.env.env_type == "dexjoco" else cfg.num_eval_episodes
-    eval_info = evaluate(agent, eval_env, num_final_eval_episodes, cfg.env.env_type)
+    # final evaluation; DexJoCo's plays every test scene of its protocol, under keys of its own
+    if cfg.env.env_type == "dexjoco":
+        eval_info = evaluate_dexjoco_final(agent, eval_env)
+    else:
+        eval_info = evaluate(agent, eval_env, cfg.num_eval_episodes, cfg.env.env_type)
     video_info = record_video(agent, record_env, cfg.num_record_episodes, cfg.env.env_type)
     logger.update_metric(**eval_info)
     logger.update_metric(**video_info)
@@ -441,6 +447,11 @@ if __name__ == "__main__":
         "--allow-dirty-dexmachina",
         action="store_true",
         help="train although dexmachina has uncommitted changes; for debugging, not for reported numbers",
+    )
+    parser.add_argument(
+        "--allow-dirty-dexjoco",
+        action="store_true",
+        help="train although dexjoco_bench has uncommitted changes or an unpatched simulator; not for reported numbers",
     )
     args = parser.parse_args()
     run(args)
