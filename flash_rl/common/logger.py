@@ -41,6 +41,8 @@ METRIC_MAPPING: dict[str, str] = {
     # Physical Errors & Forces
     "contact_force": "env/contact_force",
     "contact_forces": "env/contact_force",
+    "left_control_force": "env/left_control_force",
+    "right_control_force": "env/right_control_force",
     "Episode/pos_dist": "env/pos_dist",
     "pos_dist": "env/pos_dist",
     "Episode/rot_dist": "env/rot_dist",
