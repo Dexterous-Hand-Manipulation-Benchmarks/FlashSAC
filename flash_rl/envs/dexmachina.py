@@ -10,6 +10,8 @@ import numpy as np
 import torch
 from omegaconf import DictConfig, OmegaConf
 
+from flash_rl.common.logger import IGNORED_KEYS, LOGGED_PREFIXES, METRIC_MAPPING
+
 if TYPE_CHECKING:
     from dexmachina.envs.spec import EnvSpec
     from dexmachina.envs.vec_env import DexMachinaVecEnv
@@ -48,6 +50,14 @@ WANDB_RUN_ID_FILENAME = "wandb_run_id.txt"
 # evaluate_run.sh evaluate only runs that have it: the final step directory also exists when a check failed.
 TRAINING_FINISHED_FILENAME = "training_finished"
 
+# dexmachina's log keys are unprefixed (pos_dist, task_rew); the logger forwards only mapped and prefixed keys.
+ENV_PREFIX = "env/"
+# A per-env value in dexmachina's log is reported as its mean under the key itself and these suffixed statistics.
+STD_SUFFIX = "_std"
+MIN_SUFFIX = "_min"
+MAX_SUFFIX = "_max"
+NONFINITE_FRAC_SUFFIX = "_nonfinite_frac"
+
 # Names under which the wrapper reports TrackingErrors in its infos; train.py logs them for the training env, so they
 # must not use the eval/ prefix of evaluate()'s own success rates.
 SUCCESS_2CM_METRIC = "train/success_2cm"
@@ -64,6 +74,43 @@ TRACKING_METRICS = (
     ARTI_DIST_METRIC,
     KEYPOINT_DIST_METRIC,
 )
+
+
+def logged_name(key: str) -> str:
+    """The name under which the logger forwards a dexmachina log key to W&B.
+
+    Keys with another prefix than the logger forwards (grad/...) keep their name and stay dropped by the logger.
+    """
+    if key in METRIC_MAPPING:
+        return METRIC_MAPPING[key]
+    if key.startswith(LOGGED_PREFIXES) or "/" in key:
+        return key
+    return ENV_PREFIX + key
+
+
+def summarize_per_env(log: Mapping[str, Any]) -> dict[str, Any]:
+    """Reduces each per-env tensor of dexmachina's step log to mean, std, min and max; other values pass unchanged.
+
+    The reduced values are named by `logged_name`. The statistics cover the finite entries (NaN envs would turn every
+    statistic into NaN); the share of the other entries is logged as `_nonfinite_frac` whenever there are any, and a
+    tensor without finite entries only logs that. Keys the logger ignores pass unchanged, so it keeps ignoring them.
+    """
+    summary: dict[str, Any] = {}
+    for key, value in log.items():
+        if key in IGNORED_KEYS or not isinstance(value, torch.Tensor) or value.numel() <= 1:
+            summary[key] = value
+            continue
+        name = logged_name(key)
+        entries = value.detach().float().flatten()
+        finite = entries[torch.isfinite(entries)]
+        if finite.numel() > 0:
+            summary[name] = finite.mean().item()
+            summary[name + STD_SUFFIX] = finite.std(unbiased=False).item()
+            summary[name + MIN_SUFFIX] = finite.min().item()
+            summary[name + MAX_SUFFIX] = finite.max().item()
+        if finite.numel() < entries.numel():
+            summary[name + NONFINITE_FRAC_SUFFIX] = (entries.numel() - finite.numel()) / entries.numel()
+    return summary
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,7 +223,7 @@ class GenesisFlashSACWrapper(gym.Env):
     """Gymnasium wrapper around a DexMachinaVecEnv: adds the tracking metrics to the infos and forwards unknown
     attributes to the BaseEnv."""
 
-    def __init__(self, vec_env, rl_device="cuda:0"):
+    def __init__(self, vec_env: "DexMachinaVecEnv", rl_device: str = "cuda:0"):
         super().__init__()
         self.vec_env = vec_env
         # The BaseEnv under the vec env: train.py and eval_dexmachina.py read its attributes (curriculum, camera, demo).
@@ -249,7 +296,7 @@ class GenesisFlashSACWrapper(gym.Env):
                 val = getattr(self.env, param_name)
                 infos[f"env/{param_name}"] = val.mean().item() if isinstance(val, torch.Tensor) else float(val)
 
-        infos["episode_info"] = vec_info["log"]
+        infos["episode_info"] = summarize_per_env(vec_info["log"])
 
         return obs, rew, terminated, truncated, infos
 

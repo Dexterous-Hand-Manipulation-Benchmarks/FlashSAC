@@ -65,8 +65,12 @@ METRIC_MAPPING: dict[str, str] = {
 
 IGNORED_KEYS = {"episode_rew"}
 
+# log_metric forwards only mapped keys and keys under these prefixes.
+LOGGED_PREFIXES = ("global/", "train/", "eval/", "env/", "perf/", "flash_sac/")
 
-def _sanitize_val(val: Any) -> Any:
+
+def _sanitize_val(key: str, val: Any) -> Any:
+    given_type = type(val).__name__
     if val is None:
         return None
     if isinstance(val, torch.Tensor):
@@ -80,14 +84,13 @@ def _sanitize_val(val: Any) -> Any:
         arr = np.asarray(val)
         if arr.size == 0 or not np.issubdtype(arr.dtype, np.number):
             return None
-        finite_mask = np.isfinite(arr)
-        if not finite_mask.any():
-            return None
-        if not finite_mask.all():
-            arr = arr[finite_mask]
         if arr.size == 1:
-            return float(arr.item())
-        return None  # Drop multi-element arrays to prevent W&B histogram serialization crashes
+            return float(arr.item()) if np.isfinite(arr.item()) else None
+        raise ValueError(
+            f"Metric {key!r} is a {given_type} of shape {arr.shape}, but the logger takes scalars: W&B would "
+            "serialize it as a histogram and crash. Reduce per-env tensors at the env adapter "
+            "(flash_rl/envs/dexmachina.py: summarize_per_env), for example to their mean and spread."
+        )
     if isinstance(val, (int, float, np.floating, np.integer)):
         return None if not np.isfinite(val) else (float(val) if isinstance(val, (float, np.floating)) else int(val))
     return val
@@ -130,7 +133,7 @@ class WandbTrainerLogger:
             elif isinstance(v, np.ndarray) and v.ndim == 5:
                 self.media_dict[k] = self._wandb.Video(v, fps=30, format="gif")
             else:
-                clean = _sanitize_val(v)
+                clean = _sanitize_val(k, v)
                 if clean is not None:
                     if isinstance(clean, (float, int)):
                         self.average_meter_dict.update(k, clean)
@@ -153,12 +156,12 @@ class WandbTrainerLogger:
         }
 
         for key, val in raw_data.items():
-            clean_val = _sanitize_val(val)
+            clean_val = _sanitize_val(key, val)
             if clean_val is None:
                 continue
             if key in METRIC_MAPPING:
                 sanitized_payload[METRIC_MAPPING[key]] = clean_val
-            elif key.startswith(("global/", "train/", "eval/", "env/", "perf/", "flash_sac/")):
+            elif key.startswith(LOGGED_PREFIXES):
                 sanitized_payload[key] = clean_val
             elif isinstance(val, (self._wandb.Video, self._wandb.Image)):
                 sanitized_payload[key] = val
