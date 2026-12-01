@@ -267,7 +267,7 @@ class DexJocoEvaluator:
 
     Evaluating on the training pool would corrupt its n-step windows, the reward normaliser's state, the env-step
     count and the training scene seeds; a pool kept alive between evaluations would hold `num_eval_envs` simulators
-    (about 1.6 GB each) through the whole run.
+    (about 1.45 GB each) through the whole run.
     """
 
     def __init__(self, config: DexJocoEnvConfig, device: str) -> None:
