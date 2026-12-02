@@ -108,7 +108,7 @@ def summarize_per_env(log: Mapping[str, Any]) -> dict[str, Any]:
         if finite_count > 0:
             for suffix, statistic in zip(("", STD_SUFFIX, MIN_SUFFIX, MAX_SUFFIX), statistics):
                 summary[name + suffix] = statistic
-        summary[name + NONFINITE_FRAC_SUFFIX] = 1 - finite_count / entries.numel()
+        summary[name + NONFINITE_FRAC_SUFFIX] = (entries.numel() - finite_count) / entries.numel()
     return summary
 
 
