@@ -98,9 +98,14 @@ def summarize_per_env(log: Mapping[str, Any]) -> dict[str, Any]:
     """
     summary: dict[str, Any] = {}
     for key, value in log.items():
-        if key in IGNORED_KEYS or not isinstance(value, torch.Tensor) or value.numel() <= 1:
+        if key in IGNORED_KEYS or not isinstance(value, torch.Tensor):
             summary[key] = value
             continue
+        if value.numel() == 0:
+            raise ValueError(
+                f"dexmachina log entry '{key}' is an empty tensor. Per-env values have one entry per env, so this "
+                "means a vec env without envs; check num_envs."
+            )
         name = logged_name(key)
         entries = value.detach().float().flatten()
         is_finite = torch.isfinite(entries)
