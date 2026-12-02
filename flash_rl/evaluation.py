@@ -6,7 +6,7 @@ from gymnasium.vector import VectorEnv
 
 from .agents.base_agent import BaseAgent
 from .envs.dexjoco import evaluate_dexjoco
-from .envs.dexmachina import SUCCESS_2CM_METRIC, SUCCESS_5CM_METRIC
+from .envs.metric_names import SUCCESS_2CM_METRIC, SUCCESS_5CM_METRIC
 from .types import NDArray, Tensor
 
 

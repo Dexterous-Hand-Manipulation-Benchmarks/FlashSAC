@@ -46,7 +46,6 @@ from flash_rl.envs.dexjoco import (
 )
 from flash_rl.envs.dexjoco import save_run_files as save_dexjoco_run_files
 from flash_rl.envs.dexmachina import (
-    TRACKING_METRICS,
     check_curriculum_saw_the_trained_steps,
     check_env_step_budget,
     curriculum_epoch,
@@ -56,6 +55,7 @@ from flash_rl.envs.dexmachina import (
     save_run_files,
     save_wandb_run_id,
 )
+from flash_rl.envs.metric_names import TRACKING_METRICS
 from flash_rl.evaluation import evaluate, record_video
 from flash_rl.types import NDArray, Tensor
 

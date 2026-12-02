@@ -11,6 +11,19 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 
 from flash_rl.common.logger import IGNORED_KEYS, LOGGED_PREFIXES, METRIC_MAPPING
+from flash_rl.envs.metric_names import (
+    ARTI_DIST_METRIC,
+    ENV_PREFIX,
+    KEYPOINT_DIST_METRIC,
+    MAX_SUFFIX,
+    MIN_SUFFIX,
+    NONFINITE_FRAC_SUFFIX,
+    POS_DIST_METRIC,
+    ROT_DIST_METRIC,
+    STD_SUFFIX,
+    SUCCESS_2CM_METRIC,
+    SUCCESS_5CM_METRIC,
+)
 
 if TYPE_CHECKING:
     from dexmachina.envs.spec import EnvSpec
@@ -49,31 +62,6 @@ WANDB_RUN_ID_FILENAME = "wandb_run_id.txt"
 # Written by train.py after the last step, its checks and the final evaluation. scripts/flashsac/train.sh and
 # evaluate_run.sh evaluate only runs that have it: the final step directory also exists when a check failed.
 TRAINING_FINISHED_FILENAME = "training_finished"
-
-# dexmachina's log keys are unprefixed (pos_dist, task_rew); the logger forwards only mapped and prefixed keys.
-ENV_PREFIX = "env/"
-# A per-env value in dexmachina's log is reported as its mean under the key itself and these suffixed statistics.
-STD_SUFFIX = "_std"
-MIN_SUFFIX = "_min"
-MAX_SUFFIX = "_max"
-NONFINITE_FRAC_SUFFIX = "_nonfinite_frac"
-
-# Names under which the wrapper reports TrackingErrors in its infos; train.py logs them for the training env, so they
-# must not use the eval/ prefix of evaluate()'s own success rates.
-SUCCESS_2CM_METRIC = "train/success_2cm"
-SUCCESS_5CM_METRIC = "train/success_5cm"
-POS_DIST_METRIC = "env/pos_dist"
-ROT_DIST_METRIC = "env/rot_dist"
-ARTI_DIST_METRIC = "env/arti_dist"
-KEYPOINT_DIST_METRIC = "env/keypoint_dist"
-TRACKING_METRICS = (
-    SUCCESS_2CM_METRIC,
-    SUCCESS_5CM_METRIC,
-    POS_DIST_METRIC,
-    ROT_DIST_METRIC,
-    ARTI_DIST_METRIC,
-    KEYPOINT_DIST_METRIC,
-)
 
 
 def logged_name(key: str) -> str:
@@ -305,7 +293,7 @@ class GenesisFlashSACWrapper(gym.Env):
         for param_name in ["kp", "kv", "fr", "kp_lower", "kv_lower", "fr_lower"]:
             if hasattr(self.env, param_name):
                 val = getattr(self.env, param_name)
-                infos[f"env/{param_name}"] = val.mean().item() if isinstance(val, torch.Tensor) else float(val)
+                infos[ENV_PREFIX + param_name] = val.mean().item() if isinstance(val, torch.Tensor) else float(val)
 
         infos["episode_info"] = summarize_per_env(vec_info["log"])
 

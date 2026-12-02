@@ -11,6 +11,19 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 
 from flash_rl.envs.dexmachina import RUN_CONFIG_FILENAME
+from flash_rl.envs.metric_names import (
+    ENV_PREFIX,
+    EPISODE_LENGTH_METRIC,
+    EVAL_DIVERGED_METRIC,
+    EVAL_EPISODE_LENGTH_METRIC,
+    EVAL_RETURN_METRIC,
+    EVAL_SUCCESS_CI_HIGH_METRIC,
+    EVAL_SUCCESS_CI_LOW_METRIC,
+    EVAL_SUCCESS_METRIC,
+    FINAL_METRIC_SUFFIX,
+    NAN_RATE_METRIC,
+    SUCCESS_METRIC,
+)
 
 if TYPE_CHECKING:
     from dexjoco_bench.eval_protocol import EvalScene
@@ -21,23 +34,6 @@ if TYPE_CHECKING:
 
     from flash_rl.agents.base_agent import BaseAgent
 
-# Names under which the wrapper reports the ended episodes, with the prefixes FlashSAC's logger keeps. They follow the
-# train/ and env/ convention of DexMachina's metrics (named in flash_rl/envs/dexmachina.py, TRACKING_METRICS). Not
-# success_rate or eval/success_5cm: the benchmark logger maps those to DexMachina's metrics.
-SUCCESS_METRIC = "train/success"
-EPISODE_LENGTH_METRIC = "train/ep_length"
-NAN_RATE_METRIC = "train/nan_rate"
-PROGRESS_METRIC_PREFIX = "env/"
-# Evaluation metrics: the dexjoco ones are not mapped to DexMachina's metrics by the benchmark logger (success_rate,
-# eval/success_5cm are); return and length use the shared names.
-EVAL_SUCCESS_METRIC = "eval/dexjoco_success"
-EVAL_SUCCESS_CI_LOW_METRIC = "eval/dexjoco_success_ci_low"
-EVAL_SUCCESS_CI_HIGH_METRIC = "eval/dexjoco_success_ci_high"
-EVAL_RETURN_METRIC = "eval/return"
-EVAL_EPISODE_LENGTH_METRIC = "eval/ep_length"
-EVAL_DIVERGED_METRIC = "eval/diverged"
-# Appended to the evaluation metrics of the final evaluation, which has its own keys.
-FINAL_METRIC_SUFFIX = "_final"
 # Written next to config.yaml: the dexjoco_bench checkout (commits, simulator, changes), the same on both sides.
 VERSIONS_FILENAME = "dexjoco_versions.json"
 # Keys of the pool's info["log"] that are not task progress, and the metric each is reported as.
@@ -174,7 +170,7 @@ class DexJocoFlashSACWrapper(gym.Env[Any, Any]):
         for name, values in pool_info["log"].items():
             episodes = int((~values.isnan()).sum())
             if episodes > 0:
-                metric = EPISODE_LOG_METRICS.get(name, f"{PROGRESS_METRIC_PREFIX}{name}")
+                metric = EPISODE_LOG_METRICS.get(name, f"{ENV_PREFIX}{name}")
                 means.append(EpisodeMean(metric, values.nanmean().item(), episodes))
         return tuple(means)
 
