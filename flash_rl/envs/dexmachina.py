@@ -92,8 +92,9 @@ def summarize_per_env(log: Mapping[str, Any]) -> dict[str, Any]:
     """Reduces each per-env tensor of dexmachina's step log to mean, std, min and max; other values pass unchanged.
 
     The reduced values are named by `logged_name`. The statistics cover the finite entries (NaN envs would turn every
-    statistic into NaN); the share of the other entries is logged as `_nonfinite_frac` whenever there are any, and a
-    tensor without finite entries only logs that. Keys the logger ignores pass unchanged, so it keeps ignoring them.
+    statistic into NaN); the share of the other entries is always logged as `_nonfinite_frac` (also when 0, so its
+    W&B average over steps is right), and a tensor without finite entries only logs that. Keys the logger ignores
+    pass unchanged, so it keeps ignoring them.
     """
     summary: dict[str, Any] = {}
     for key, value in log.items():
@@ -102,14 +103,19 @@ def summarize_per_env(log: Mapping[str, Any]) -> dict[str, Any]:
             continue
         name = logged_name(key)
         entries = value.detach().float().flatten()
-        finite = entries[torch.isfinite(entries)]
-        if finite.numel() > 0:
-            summary[name] = finite.mean().item()
-            summary[name + STD_SUFFIX] = finite.std(unbiased=False).item()
-            summary[name + MIN_SUFFIX] = finite.min().item()
-            summary[name + MAX_SUFFIX] = finite.max().item()
-        if finite.numel() < entries.numel():
-            summary[name + NONFINITE_FRAC_SUFFIX] = (entries.numel() - finite.numel()) / entries.numel()
+        is_finite = torch.isfinite(entries)
+        count = is_finite.sum().float()
+        mean = torch.where(is_finite, entries, 0.0).sum() / count
+        variance = torch.where(is_finite, (entries - mean) ** 2, 0.0).sum() / count
+        smallest = torch.where(is_finite, entries, torch.inf).min()
+        largest = torch.where(is_finite, entries, -torch.inf).max()
+        # One transfer per key: every .item() is a GPU sync.
+        stacked = torch.stack([count, mean, variance.sqrt(), smallest, largest])
+        finite_count, *statistics = cast(list[float], stacked.tolist())  # pyright: ignore[reportUnknownMemberType]
+        if finite_count > 0:
+            for suffix, statistic in zip(("", STD_SUFFIX, MIN_SUFFIX, MAX_SUFFIX), statistics):
+                summary[name + suffix] = statistic
+        summary[name + NONFINITE_FRAC_SUFFIX] = 1 - finite_count / entries.numel()
     return summary
 
 
