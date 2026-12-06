@@ -21,7 +21,7 @@ import argparse
 import random
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
 import hydra
 import numpy as np
@@ -151,7 +151,11 @@ def run(args: argparse.Namespace) -> None:
 
     enable_fast_matmul()
 
-    train_env, eval_env, record_env, agent = create_envs_and_agent(cfg)
+    typed_train_env, typed_eval_env, typed_record_env, agent = create_envs_and_agent(cfg)
+    # The factory's type says NumPy; the DexMachina and DexJoCo envs run on torch tensors and have their own wrappers.
+    train_env = cast(Any, typed_train_env)
+    eval_env = cast(Any, typed_eval_env)
+    record_env = cast(Any, typed_record_env)
     has_nonfinite_guard = isinstance(train_env, (GenesisFlashSACWrapper, DexJocoFlashSACWrapper))
 
     #############################
@@ -172,7 +176,7 @@ def run(args: argparse.Namespace) -> None:
             save_wandb_run_id(Path(save_path_base), logger.run.id)
     elif cfg.env.env_type == "dexjoco":
         check_env_step_count(int(cfg.num_env_steps), int(cfg.num_train_envs))
-        dexjoco_config = DexJocoEnvConfig.from_hydra(OmegaConf.to_container(cfg.env, resolve=True))
+        dexjoco_config = DexJocoEnvConfig.from_hydra(cast(dict[str, Any], OmegaConf.to_container(cfg.env, resolve=True)))
         save_dexjoco_run_files(cfg, dexjoco_config, Path(save_path_base))
         if isinstance(logger, WandbTrainerLogger):
             save_wandb_run_id(Path(save_path_base), logger.run.id)
@@ -330,7 +334,7 @@ def run(args: argparse.Namespace) -> None:
                         raw_gains[k] = val
 
                     # 2. Populate pre-registered curriculum progress metrics
-                    curriculum_logs["env/curriculum_epoch"] = epoch
+                    curriculum_logs["env/curriculum_epoch"] = epoch  # pyright: ignore[reportPossiblyUnboundVariable]
                     curr_step = getattr(
                         curr,
                         "curriculum_step",
@@ -373,7 +377,7 @@ def run(args: argparse.Namespace) -> None:
                         # Terminal Table Output
                         print("\n" + "=" * 62)
                         print(
-                            f" [CURRICULUM UPDATE DETECTED] Epoch {epoch} | Step"
+                            f" [CURRICULUM UPDATE DETECTED] Epoch {epoch} | Step"  # pyright: ignore[reportPossiblyUnboundVariable]
                             f" {interaction_step}"
                         )
                         print("=" * 62)
@@ -388,7 +392,7 @@ def run(args: argparse.Namespace) -> None:
                         if curriculum_history_table is not None:
                             curriculum_history_table.add_data(
                                 interaction_step,
-                                epoch,
+                                epoch,  # pyright: ignore[reportPossiblyUnboundVariable]
                                 raw_gains.get("kp", 0.0),
                                 raw_gains.get("kv", 0.0),
                                 raw_gains.get("fr", 0.0),
@@ -434,7 +438,7 @@ def run(args: argparse.Namespace) -> None:
     video_info = record_video(agent, record_env, cfg.num_record_episodes, cfg.env.env_type)
     logger.update_metric(**eval_info)
     logger.update_metric(**video_info)
-    logger.log_metric(step=env_step)
+    logger.log_metric(step=env_step)  # pyright: ignore[reportPossiblyUnboundVariable]
     logger.reset()
     if has_nonfinite_guard:
         if isinstance(logger, WandbTrainerLogger):
