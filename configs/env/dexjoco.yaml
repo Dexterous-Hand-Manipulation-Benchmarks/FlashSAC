@@ -27,7 +27,7 @@ env:
   task: 'pick_bucket'
   clip: ${.task}  # the label that train.py gives the run (the task plays the clip's role)
   hand: 'inspire'
-  # Interpreter of the simulator's own environment, which runs the workers (dexjoco_bench[sim] installed); set it in
+  # Interpreter of the simulator's own environment, which runs the workers (dexjoco_env[sim] installed); set it in
   # the run script or the git-ignored configs/local.yaml.
   worker_python: ???
   # Checked against the task's own values or the agent's settings when the env is built.

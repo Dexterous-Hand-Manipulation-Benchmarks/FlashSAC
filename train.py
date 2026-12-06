@@ -451,7 +451,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--allow-dirty-dexjoco",
         action="store_true",
-        help="train although dexjoco_bench has uncommitted changes or an unpatched simulator; not for reported numbers",
+        help="train although dexjoco_env has uncommitted changes or an unpatched simulator; not for reported numbers",
     )
     args = parser.parse_args()
     run(args)

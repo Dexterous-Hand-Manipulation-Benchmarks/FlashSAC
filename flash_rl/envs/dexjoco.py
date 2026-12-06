@@ -26,15 +26,15 @@ from flash_rl.envs.metric_names import (
 )
 
 if TYPE_CHECKING:
-    from dexjoco_bench.eval_protocol import EvalScene
-    from dexjoco_bench.evaluation import Policy
-    from dexjoco_bench.pool import DexJocoVecEnv
-    from dexjoco_bench.spec import TaskSpec
-    from dexjoco_bench.version import CheckoutState
+    from dexjoco_env.eval_protocol import EvalScene
+    from dexjoco_env.evaluation import Policy
+    from dexjoco_env.pool import DexJocoVecEnv
+    from dexjoco_env.spec import TaskSpec
+    from dexjoco_env.version import CheckoutState
 
     from flash_rl.agents.base_agent import BaseAgent
 
-# Written next to config.yaml: the dexjoco_bench checkout (commits, simulator, changes), the same on both sides.
+# Written next to config.yaml: the dexjoco_env checkout (commits, simulator, changes), the same on both sides.
 VERSIONS_FILENAME = "dexjoco_versions.json"
 # Keys of the pool's info["log"] that are not task progress, and the metric each is reported as.
 EPISODE_LOG_METRICS = {"success": SUCCESS_METRIC, "episode_length": EPISODE_LENGTH_METRIC, "nan": NAN_RATE_METRIC}
@@ -113,7 +113,7 @@ def _check_n_step(n_step: int, use_effective_gamma: bool) -> None:
 
 def check_task_spec(config: DexJocoEnvConfig, spec: "TaskSpec") -> None:
     """Raises unless the task's end semantics and discount are what FlashSAC's bootstrapping assumes."""
-    from dexjoco_bench.spec import EndSemantics  # noqa: PLC0415  (optional dependency)
+    from dexjoco_env.spec import EndSemantics  # noqa: PLC0415  (optional dependency)
 
     if spec.end_semantics is not EndSemantics.SUCCESS_TERMINATES_HORIZON_TRUNCATES:
         raise ValueError(
@@ -158,7 +158,7 @@ class DexJocoFlashSACWrapper(gym.Env[Any, Any]):
             raise ValueError(
                 f"the pool returned a non-finite {name}. One non-finite row in a batch corrupts the critic's "
                 "statistics for every row, and the update's nan_to_num would hide it. The worker should turn a "
-                "diverged simulation into a finite terminal row; fix that in dexjoco_bench."
+                "diverged simulation into a finite terminal row; fix that in dexjoco_env."
             )
         infos: dict[str, Any] = {"final_obs": final_obs, "episode_means": self._episode_means(pool_info)}
         return obs, reward, terminated, truncated, infos
@@ -179,8 +179,8 @@ class DexJocoFlashSACWrapper(gym.Env[Any, Any]):
 
 
 def make_dexjoco_env(config: DexJocoEnvConfig, device: str) -> DexJocoFlashSACWrapper:
-    from dexjoco_bench.pool import DexJocoVecEnv  # noqa: PLC0415  (optional dependency)
-    from dexjoco_bench.simulation import UpstreamFactory  # noqa: PLC0415
+    from dexjoco_env.pool import DexJocoVecEnv  # noqa: PLC0415  (optional dependency)
+    from dexjoco_env.simulation import UpstreamFactory  # noqa: PLC0415
 
     pool = DexJocoVecEnv(
         UpstreamFactory(config.task, config.hand), config.worker_python, config.num_train_envs, config.seed, device
@@ -192,24 +192,24 @@ def make_dexjoco_env(config: DexJocoEnvConfig, device: str) -> DexJocoFlashSACWr
         raise
 
 
-def dexjoco_bench_states(worker_python: str) -> "CheckoutState":
-    """The state of the dexjoco_bench checkout in this process; raises unless the workers' interpreter has the same."""
-    from dexjoco_bench.version import CheckoutState, checkout_state  # noqa: PLC0415  (optional dependency)
+def dexjoco_env_states(worker_python: str) -> "CheckoutState":
+    """The state of the dexjoco_env checkout in this process; raises unless the workers' interpreter has the same."""
+    from dexjoco_env.version import CheckoutState, checkout_state  # noqa: PLC0415  (optional dependency)
 
     client = checkout_state()
     reported = subprocess.run(
-        [worker_python, "-m", "dexjoco_bench.version"], capture_output=True, text=True, check=False
+        [worker_python, "-m", "dexjoco_env.version"], capture_output=True, text=True, check=False
     )
     if reported.returncode != 0:
         raise RuntimeError(
-            f"{worker_python} cannot report the state of dexjoco_bench ({reported.stderr.strip()}). "
-            "env.worker_python must be the interpreter of the environment where dexjoco_bench is installed with its "
+            f"{worker_python} cannot report the state of dexjoco_env ({reported.stderr.strip()}). "
+            "env.worker_python must be the interpreter of the environment where dexjoco_env is installed with its "
             "sim extra."
         )
     worker = CheckoutState.from_json(reported.stdout)
     if worker != client:
         raise RuntimeError(
-            f"the client's dexjoco_bench checkout is {asdict(client)} but the workers' is {asdict(worker)}. The "
+            f"the client's dexjoco_env checkout is {asdict(client)} but the workers' is {asdict(worker)}. The "
             "factory and the reward are pickled by module path and the messages must match, so both sides need the "
             "same commit and simulator. Use one checkout for both environments."
         )
@@ -217,20 +217,20 @@ def dexjoco_bench_states(worker_python: str) -> "CheckoutState":
 
 
 def refuse_dirty_dexjoco(worker_python: str) -> None:
-    """Raises when the dexjoco_bench code of the run does not follow from its commit, as for dexmachina."""
-    problems = dexjoco_bench_states(worker_python).problems()
+    """Raises when the dexjoco_env code of the run does not follow from its commit, as for dexmachina."""
+    problems = dexjoco_env_states(worker_python).problems()
     if problems:
         raise RuntimeError(
-            "the dexjoco_bench checkout is not what its commit says, so the commit does not say which env code this "
+            "the dexjoco_env checkout is not what its commit says, so the commit does not say which env code this "
             "run trains on:\n  " + "\n  ".join(problems) + "\nCommit or stash the changes (git status shows them), "
-            "run `uv run dexjoco-bench-setup` in the simulator environment, or pass --allow-dirty-dexjoco for a "
+            "run `uv run dexjoco-env-setup` in the simulator environment, or pass --allow-dirty-dexjoco for a "
             "debugging run whose numbers are not reported."
         )
 
 
 def save_run_files(cfg: DictConfig, config: DexJocoEnvConfig, directory: Path) -> None:
-    """Writes the resolved config.yaml and the dexjoco_bench commits next to the run's checkpoints."""
-    state = dexjoco_bench_states(config.worker_python)
+    """Writes the resolved config.yaml and the dexjoco_env commits next to the run's checkpoints."""
+    state = dexjoco_env_states(config.worker_python)
     directory.mkdir(parents=True, exist_ok=True)
     OmegaConf.save(cfg, directory / RUN_CONFIG_FILENAME, resolve=True)
     (directory / VERSIONS_FILENAME).write_text(json.dumps(asdict(state), indent=2))
@@ -276,26 +276,26 @@ class DexJocoEvaluator:
 
     def validation_scenes(self, count: int) -> "tuple[EvalScene, ...]":
         """The first `count` validation scenes: for the curves during training, which settings are chosen from."""
-        from dexjoco_bench.eval_protocol import validation_scenes  # noqa: PLC0415  (optional dependency)
+        from dexjoco_env.eval_protocol import validation_scenes  # noqa: PLC0415  (optional dependency)
 
         return validation_scenes(self._config.task, count)
 
     def test_scenes(self) -> "tuple[EvalScene, ...]":
         """The protocol's test scenes, for the final evaluation only."""
-        from dexjoco_bench.eval_protocol import eval_scenes  # noqa: PLC0415  (optional dependency)
+        from dexjoco_env.eval_protocol import eval_scenes  # noqa: PLC0415  (optional dependency)
 
         try:
             return eval_scenes(self._config.task)
         except FileNotFoundError as error:
             raise RuntimeError(
-                f"the evaluation protocol file was not found ({error}). dexjoco_bench reads it from upstream's "
+                f"the evaluation protocol file was not found ({error}). dexjoco_env reads it from upstream's "
                 "checkout next to its own source, so it has to be installed editable from its git checkout: "
                 "`uv pip install -e <checkout>`."
             ) from error
 
     def build_pool(self) -> "DexJocoVecEnv":
-        from dexjoco_bench.pool import DexJocoVecEnv  # noqa: PLC0415  (optional dependency)
-        from dexjoco_bench.simulation import UpstreamFactory  # noqa: PLC0415
+        from dexjoco_env.pool import DexJocoVecEnv  # noqa: PLC0415  (optional dependency)
+        from dexjoco_env.simulation import UpstreamFactory  # noqa: PLC0415
 
         config = self._config
         return DexJocoVecEnv(
@@ -330,7 +330,7 @@ def deterministic_policy(agent: "BaseAgent[Any]", num_envs: int) -> "Policy":
 def _evaluate(
     agent: "BaseAgent[Any]", evaluator: DexJocoEvaluator, scenes: "tuple[EvalScene, ...]", suffix: str
 ) -> dict[str, float]:
-    from dexjoco_bench.evaluation import evaluate  # noqa: PLC0415  (optional dependency)
+    from dexjoco_env.evaluation import evaluate  # noqa: PLC0415  (optional dependency)
 
     pool = evaluator.build_pool()
     try:
