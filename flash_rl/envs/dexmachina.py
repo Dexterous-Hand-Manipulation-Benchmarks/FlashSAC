@@ -1,5 +1,5 @@
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
@@ -14,6 +14,7 @@ from flash_rl.common.logger import IGNORED_KEYS, LOGGED_PREFIXES, METRIC_MAPPING
 from flash_rl.envs.metric_names import (
     ARTI_DIST_METRIC,
     ENV_PREFIX,
+    EVAL_PREFIX,
     KEYPOINT_DIST_METRIC,
     MAX_SUFFIX,
     MIN_SUFFIX,
@@ -68,24 +69,37 @@ def logged_name(key: str) -> str:
     """The name under which the logger forwards a dexmachina log key to W&B.
 
     Keys with another prefix than the logger forwards (grad/...) keep their name and stay dropped by the logger.
+    The log holds training-env values only, which must never be logged under an eval/ name (those are the
+    evaluation's), so a key that would end there is an error.
     """
     if key in METRIC_MAPPING:
-        return METRIC_MAPPING[key]
-    if key.startswith(LOGGED_PREFIXES) or "/" in key:
-        return key
-    return ENV_PREFIX + key
+        name = METRIC_MAPPING[key]
+    elif key.startswith(LOGGED_PREFIXES) or "/" in key:
+        name = key
+    else:
+        name = ENV_PREFIX + key
+    if name.startswith(EVAL_PREFIX):
+        raise ValueError(
+            f"dexmachina log key '{key}' would be logged as '{name}', but the log holds training-env values and "
+            f"eval/ names belong to the evaluation, so the training values would mix into its averages. Rename the "
+            f"key in dexmachina's log, or report it under a train/ or env/ name like TrackingErrors does."
+        )
+    return name
 
 
 def summarize_per_env(log: Mapping[str, Any]) -> dict[str, Any]:
     """Reduces each per-env tensor of dexmachina's step log to mean, std, min and max; other values pass unchanged.
 
-    The reduced values are named by `logged_name`. The statistics cover the finite entries (NaN envs would turn every
+    Keys that TrackingErrors reports already (TRACKING_LOG_KEYS) are left out, so no value is logged twice. The
+    reduced values are named by `logged_name`. The statistics cover the finite entries (NaN envs would turn every
     statistic into NaN); the share of the other entries is always logged as `_nonfinite_frac` (also when 0, so its
     W&B average over steps is right), and a tensor without finite entries only logs that. Keys the logger ignores
     pass unchanged, so it keeps ignoring them.
     """
     summary: dict[str, Any] = {}
     for key, value in log.items():
+        if key in TRACKING_LOG_KEYS:
+            continue
         if key in IGNORED_KEYS or not isinstance(value, torch.Tensor):
             summary[key] = value
             continue
@@ -125,15 +139,8 @@ class TrackingErrors:
 
     @classmethod
     def from_rew_dict(cls, rew_dict: Mapping[str, torch.Tensor]) -> "TrackingErrors":
-        # The only place that knows the keys of dexmachina's rew_dict (envs/rewards.py).
-        return cls(
-            pos_dist=rew_dict.get("pos_dist"),
-            rot_dist=rew_dict.get("rot_dist"),
-            arti_dist=rew_dict.get("arti_dist"),
-            success_2cm=rew_dict.get("success_2cm"),
-            success_5cm=rew_dict.get("success_5cm"),
-            keypoint_dist=rew_dict.get("keypoint_dist"),
-        )
+        # The fields are named like dexmachina's rew_dict keys (envs/rewards.py).
+        return cls(**{key: rew_dict.get(key) for key in TRACKING_LOG_KEYS})
 
     def log_means(self) -> dict[str, float]:
         """Means over the envs under FlashSAC's metric names, leaving out what dexmachina did not report."""
@@ -149,6 +156,9 @@ class TrackingErrors:
         means.update({name: dist.mean().item() for name, dist in distances.items() if dist is not None})
         return means
 
+
+# dexmachina's log keys that TrackingErrors reports; summarize_per_env leaves them out.
+TRACKING_LOG_KEYS = tuple(field.name for field in fields(TrackingErrors))
 
 # The configs use only int(); any other name fails with a NameError instead of running.
 EVAL_GLOBALS: dict[str, Any] = {"__builtins__": {"int": int}}
