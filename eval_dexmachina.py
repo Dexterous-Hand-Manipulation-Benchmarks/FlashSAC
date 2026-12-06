@@ -3,7 +3,7 @@ import json
 import os
 import re
 from collections import defaultdict
-from collections.abc import Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -52,6 +52,8 @@ from flash_rl.envs.dexmachina import (
 from flash_rl.envs.nonfinite_reward import NONFINITE_REWARD_KEY, NonfiniteReward
 from flash_rl.types import Tensor as FlashTensor
 
+Array = np.ndarray[Any, Any]
+
 # The evaluation never trains on the rewards it steps, so zeroing them cannot bias anything; saved run configs from
 # before the key existed lack it.
 EVAL_NONFINITE_REWARD = NonfiniteReward.ZERO
@@ -63,10 +65,10 @@ def eval_env_kwargs(env_config: Mapping[str, Any]) -> dict[str, Any]:
 
 
 # Force global initialization of Genesis and make gs.init idempotent
-_orig_gs_init = gs.init
+_orig_gs_init: Callable[..., Any] = gs.init  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
 
 
-def _safe_gs_init(*args, **kwargs):
+def _safe_gs_init(*args: Any, **kwargs: Any) -> Any:
     try:
         return _orig_gs_init(*args, **kwargs)
     except Exception as e:
@@ -99,10 +101,10 @@ CHECKPOINT_DIRNAME = re.compile(r"step(\d+)")
 OLD_PROTOCOL_ARGUMENTS = ("step", "num_episodes", "config_path", "config_name", "overrides", "video")
 BENCHMARK_ARGUMENTS = ("eval_seed", "allow_dirty_dexmachina")
 
-_original_init = BaseEnv.__init__
+_original_init: Callable[..., None] = BaseEnv.__init__  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
 
 
-def _init_with_camera(self, env_cfg, *args, **kwargs):
+def _init_with_camera(self: BaseEnv, env_cfg: Any, *args: Any, **kwargs: Any) -> None:
     if type(env_cfg).__name__ == "DictConfig":
         OmegaConf.set_struct(env_cfg, False)
 
@@ -128,18 +130,23 @@ def _init_with_camera(self, env_cfg, *args, **kwargs):
     _original_init(self, env_cfg, *args, **kwargs)
 
 
-def enable_video_recording():
+def enable_video_recording() -> None:
     """Make every BaseEnv built afterwards record from a front camera (dexmachina cannot render on macOS)."""
     BaseEnv.__init__ = _init_with_camera
 
 
-def sanitize_frame(frame):
+def tensor_to_array(tensor: torch.Tensor) -> Array:
+    return cast(Array, tensor.detach().cpu().numpy())  # pyright: ignore[reportUnknownMemberType]
+
+
+def sanitize_frame(frame: Any) -> Array | None:
     if frame is None:
         return None
     if isinstance(frame, torch.Tensor):
-        frame = frame.detach().cpu().numpy()
+        frame = tensor_to_array(frame)
     if not isinstance(frame, np.ndarray):
         return None
+    frame = cast(Array, frame)
 
     while frame.ndim > IMAGE_NDIM and frame.shape[0] == 1:
         frame = frame[0]
@@ -147,23 +154,24 @@ def sanitize_frame(frame):
     if frame.ndim == GRAYSCALE_NDIM:
         frame = np.stack([frame] * RGB_CHANNELS, axis=-1)
 
-    frame = to_uint8_rgb(frame)
+    frame = cast(Array, to_uint8_rgb(frame))
 
     if frame.ndim == IMAGE_NDIM and frame.shape[-1] == RGB_CHANNELS and min(frame.shape[:2]) > MIN_FRAME_SIDE_PX:
         return frame
     return None
 
 
-def video_fps(uenv):
+def video_fps(uenv: Any) -> int:
     """Frame rate that plays every RENDER_EVERY_N_STEPS-th simulation step in real time."""
     if hasattr(uenv, "dt") and uenv.dt > 0:
         return int(1.0 / uenv.dt / RENDER_EVERY_N_STEPS)
     return DEFAULT_VIDEO_FPS
 
 
-def write_video_file(frames, video_path, fps):
+def write_video_file(frames: Sequence[Array], video_path: str, fps: int) -> bool:
     try:
-        from moviepy import ImageSequenceClip  # noqa: PLC0415  (optional: falls back to imageio)
+        # optional: falls back to imageio
+        from moviepy import ImageSequenceClip  # noqa: PLC0415  # pyright: ignore[reportMissingTypeStubs]
         clip_obj = ImageSequenceClip(frames, fps=fps)
         clip_obj.write_videofile(video_path, logger=None)
         return True
@@ -172,7 +180,7 @@ def write_video_file(frames, video_path, fps):
 
     try:
         import imageio  # noqa: PLC0415  (optional: the fallback video writer)
-        writer = imageio.get_writer(video_path, fps=fps, codec="libx264")
+        writer = imageio.get_writer(video_path, fps=fps, codec="libx264")  # pyright: ignore[reportUnknownMemberType]
         for f in frames:
             writer.append_data(f)
         writer.close()
@@ -183,78 +191,88 @@ def write_video_file(frames, video_path, fps):
         return False
 
 
-def get_demo_state_tensor(uenv, device):
+def get_demo_state_tensor(uenv: Any, device: torch.device) -> torch.Tensor | None:
     if hasattr(uenv, "demo_data") and uenv.demo_data is not None:
-        obj_pos = uenv.demo_data["obj_pos"]
-        obj_quat = uenv.demo_data["obj_quat"]
-        obj_arti = uenv.demo_data["obj_arti"]
+        obj_pos: Any = uenv.demo_data["obj_pos"]
+        obj_quat: Any = uenv.demo_data["obj_quat"]
+        obj_arti: Any = uenv.demo_data["obj_arti"]
         if isinstance(obj_pos, torch.Tensor):
-            obj_pos = obj_pos.cpu().numpy()
+            obj_pos = cast(Array, obj_pos.cpu().numpy())  # pyright: ignore[reportUnknownMemberType]
         if isinstance(obj_quat, torch.Tensor):
-            obj_quat = obj_quat.cpu().numpy()
+            obj_quat = cast(Array, obj_quat.cpu().numpy())  # pyright: ignore[reportUnknownMemberType]
         if isinstance(obj_arti, torch.Tensor):
-            obj_arti = obj_arti.cpu().numpy()
+            obj_arti = cast(Array, obj_arti.cpu().numpy())  # pyright: ignore[reportUnknownMemberType]
         if obj_arti.ndim == 1:
             obj_arti = obj_arti[:, None]
         arr = np.concatenate([obj_pos, obj_quat, obj_arti], axis=1)
         return torch.tensor(arr, dtype=torch.float32, device=device)
     elif hasattr(uenv, "demo_tensors") and uenv.demo_tensors is not None:
-        pos = uenv.demo_tensors["obj_pos"]
-        quat = uenv.demo_tensors["obj_quat"]
-        arti = uenv.demo_tensors["obj_arti"]
+        pos: torch.Tensor = uenv.demo_tensors["obj_pos"]
+        quat: torch.Tensor = uenv.demo_tensors["obj_quat"]
+        arti: torch.Tensor = uenv.demo_tensors["obj_arti"]
         if arti.ndim == 1:
             arti = arti.unsqueeze(-1)
         return torch.cat([pos, quat, arti], dim=-1).to(device)
     return None
 
 
-def run_eval_pass(target_env, uenv, agent, metric_prefix, file_tag, out_dir, demo_state_tensor, obj_name):
+def run_eval_pass(
+    target_env: Any,
+    uenv: Any,
+    agent: BaseAgent[Any],
+    metric_prefix: str,
+    file_tag: str,
+    out_dir: str,
+    demo_state_tensor: torch.Tensor | None,
+    obj_name: str,
+) -> tuple[dict[str, float], str | None]:
     """Executes a single rollout pass, writes video/npy files, and logs to metric_prefix."""
     ep_len = uenv.max_episode_length
-    reset_res = target_env.reset()
-    obs = reset_res[0] if isinstance(reset_res, tuple) else reset_res
+    reset_res: Any = target_env.reset()
+    obs: Any = reset_res[0] if isinstance(reset_res, tuple) else reset_res  # pyright: ignore[reportUnknownVariableType]
 
-    target_obj = None
+    target_obj: Any = None
     if hasattr(uenv, "objects") and hasattr(uenv, "object_names") and len(uenv.object_names) > 0:
         target_obj = uenv.objects[uenv.object_names[0]]
 
-    transition = {"next_observation": obs}
-    eval_data = defaultdict(list)
+    transition: dict[str, Any] = {"next_observation": obs}
+    eval_data = defaultdict[str, list[Array]](list)
     accumulated_rewards = 0.0
-    manual_renders = []
-    failed_renders = []
+    manual_renders: list[Array] = []
+    failed_renders: list[Exception] = []
 
     print(f"[INFO] Running rollout for '{file_tag}' ({ep_len} steps)...")
     for i in range(ep_len):
         with torch.no_grad():
             env_step = uenv.episode_length_buf.cpu().numpy()[0] if hasattr(uenv, "episode_length_buf") else i
             actions = agent.sample_actions(interaction_step=0, prev_transition=transition, training=False)
-            actions = actions.detach().cpu().numpy() if isinstance(actions, torch.Tensor) else np.asarray(actions)
+            actions = tensor_to_array(actions) if isinstance(actions, torch.Tensor) else np.asarray(actions)
 
             step_res = target_env.step(actions)
-            obs, rew = step_res[0], step_res[1]
+            obs = step_res[0]
+            rew: Any = step_res[1]
             transition = {"next_observation": obs}
 
             if isinstance(rew, torch.Tensor):
                 accumulated_rewards += rew.mean().item()
             else:
-                accumulated_rewards += float(np.mean(rew))
+                accumulated_rewards += float(np.mean(rew))  # pyright: ignore[reportUnknownArgumentType]
 
             if target_obj is not None:
                 obj_pos, obj_quat, obj_arti = target_obj.root_pos, target_obj.root_quat, target_obj.dof_pos
                 if obj_arti.ndim == 1:
                     obj_arti = obj_arti.unsqueeze(-1)
                 obj_state = torch.cat([obj_pos, obj_quat, obj_arti], dim=-1)
-                eval_data["obj_state"].append(obj_state.detach().cpu().numpy())
+                eval_data["obj_state"].append(tensor_to_array(obj_state))
 
             if demo_state_tensor is not None:
                 demo_idx = min(env_step, len(demo_state_tensor) - 1)
-                eval_data["demo_state"].append(demo_state_tensor[demo_idx].detach().cpu().numpy())
+                eval_data["demo_state"].append(tensor_to_array(demo_state_tensor[demo_idx]))
 
             if i % RENDER_EVERY_N_STEPS == 0 and getattr(uenv, "_floating_camera", None) is not None:
                 try:
-                    r_out = uenv._floating_camera.render()
-                    frame = r_out[0] if isinstance(r_out, tuple) else r_out
+                    r_out: Any = uenv._floating_camera.render()
+                    frame: Any = r_out[0] if isinstance(r_out, tuple) else r_out  # pyright: ignore[reportUnknownVariableType]
                     sanitized = sanitize_frame(frame)
                     if sanitized is not None:
                         manual_renders.append(sanitized)
@@ -268,12 +286,12 @@ def run_eval_pass(target_env, uenv, agent, metric_prefix, file_tag, out_dir, dem
         )
 
     # Save rollout arrays using clean file tag
-    eval_data = {k: np.stack(v) for k, v in eval_data.items()}
+    stacked_eval_data = {k: np.stack(v) for k, v in eval_data.items()}
     out_file = os.path.join(out_dir, f"{file_tag}_eval.npy")
-    np.save(out_file, eval_data)
+    np.save(out_file, cast(Any, stacked_eval_data))
 
     video_path = None
-    clean_renders = [sanitize_frame(r) for r in manual_renders if sanitize_frame(r) is not None]
+    clean_renders = [clean for clean in map(sanitize_frame, manual_renders) if clean is not None]
     if len(clean_renders) > 0:
         video_path = os.path.join(out_dir, f"{file_tag}_video.mp4")
         if write_video_file(clean_renders, video_path, fps=video_fps(uenv)):
@@ -296,7 +314,7 @@ def run_eval_pass(target_env, uenv, agent, metric_prefix, file_tag, out_dir, dem
             stats_name=f"{file_tag}_add_stats.json",
             overwrite=True,
             output_cache=False,
-            cache_dir=None,  # load_part_verts (compute_add.py:65) reads it only when output_cache is set
+            cache_dir=None,  # pyright: ignore[reportArgumentType]  # load_part_verts (compute_add.py:65) reads it only when output_cache is set
         )
     except Exception as e:
         raise RuntimeError(
@@ -309,9 +327,9 @@ def run_eval_pass(target_env, uenv, agent, metric_prefix, file_tag, out_dir, dem
     metrics[f"{metric_prefix}/auc_add"] = stats["auc"]["overall"]
     metrics[f"{metric_prefix}/add"] = stats["mean_add"]["overall"]
 
-    add_data = np.load(add_npy_path, allow_pickle=True).item()
+    add_data = cast(dict[str, Array], np.load(add_npy_path, allow_pickle=True).item())
     for name, threshold in ADD_SUCCESS_THRESHOLDS_M.items():
-        per_part = [np.mean(add_data[part] < threshold) for part in add_data]
+        per_part = [float(np.mean(add_data[part] < threshold)) for part in add_data]
         metrics[f"{metric_prefix}/{name}"] = float(np.mean(per_part))
 
     return metrics, video_path
@@ -568,9 +586,13 @@ def run_old_protocol(args: argparse.Namespace) -> None:
     config_dir = os.path.abspath(args.config_path)
     cfg, train_env_scale = compose_eval_config(config_dir, args.config_name, args.overrides)
 
+    train_env: Any
+    eval_env: Any
     train_env, eval_env, _ = create_envs(**eval_env_kwargs(cfg.env))
-    target_env = eval_env if eval_env is not None else train_env
-    uenv = getattr(target_env, "env", getattr(target_env, "base_env", getattr(target_env, "unwrapped", target_env)))
+    target_env: Any = eval_env if eval_env is not None else train_env
+    uenv: Any = getattr(
+        target_env, "env", getattr(target_env, "base_env", getattr(target_env, "unwrapped", target_env))
+    )
     device = torch.device(args.device)
     demo_state_tensor = get_demo_state_tensor(uenv, device)
 
@@ -590,7 +612,7 @@ def run_old_protocol(args: argparse.Namespace) -> None:
 
     clip_str = cfg.env.clip
     obj_name = clip_str.split("-")[0]
-    log_payload = {}
+    log_payload: dict[str, Any] = {}
     target_obj = uenv.objects[uenv.object_names[0]] if (hasattr(uenv, "objects") and uenv.object_names) else None
 
     # PASS 1: ASSISTED EVALUATION (eval/assisted/*)
