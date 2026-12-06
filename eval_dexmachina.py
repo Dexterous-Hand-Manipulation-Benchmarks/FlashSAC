@@ -154,7 +154,7 @@ def sanitize_frame(frame: Any) -> Array | None:
     if frame.ndim == GRAYSCALE_NDIM:
         frame = np.stack([frame] * RGB_CHANNELS, axis=-1)
 
-    frame = cast(Array, to_uint8_rgb(frame))
+    frame = to_uint8_rgb(frame)
 
     if frame.ndim == IMAGE_NDIM and frame.shape[-1] == RGB_CHANNELS and min(frame.shape[:2]) > MIN_FRAME_SIDE_PX:
         return frame

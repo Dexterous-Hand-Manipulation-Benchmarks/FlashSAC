@@ -25,6 +25,7 @@ from flash_rl.envs.metric_names import (
     SUCCESS_5CM_METRIC,
 )
 from flash_rl.envs.nonfinite_reward import NonfiniteReward, NonfiniteRewardGuard
+from flash_rl.types import NDArray
 
 if TYPE_CHECKING:
     from dexmachina.envs.spec import EnvSpec
@@ -149,6 +150,10 @@ class TrackingErrors:
         return means
 
 
+def evaluate_expression(expression: str) -> Any:
+    return eval(expression)
+
+
 def compose_eval_config(
     config_dir: str, config_name: str, overrides: Iterable[str]
 ) -> tuple[DictConfig, int]:
@@ -157,7 +162,7 @@ def compose_eval_config(
     Only the top-level ``num_train_envs`` sets that count: an ``env.num_train_envs=...`` override is replaced by
     the eval overrides.
     """
-    OmegaConf.register_new_resolver("eval", lambda s: eval(s), replace=True)
+    OmegaConf.register_new_resolver("eval", evaluate_expression, replace=True)
     with hydra.initialize_config_dir(version_base=None, config_dir=config_dir):
         cfg = hydra.compose(config_name=config_name, overrides=[*overrides, *EVAL_ENV_COUNT_OVERRIDES])
     OmegaConf.resolve(cfg)
@@ -206,7 +211,7 @@ def curriculum_epoch(interaction_step: int, num_interaction_steps: float, max_ep
     return int(interaction_step * max_epochs / num_interaction_steps)
 
 
-def to_uint8_rgb(image: np.ndarray) -> np.ndarray:
+def to_uint8_rgb(image: NDArray) -> NDArray:
     """Takes a channels-last image, drops an alpha channel and scales float frames to uint8."""
     if image.shape[-1] == RGBA_CHANNELS:
         image = image[..., :RGB_CHANNELS]
@@ -225,7 +230,7 @@ class GenesisFlashSACWrapper(gym.Env):
         super().__init__()
         self.vec_env = vec_env
         # The BaseEnv under the vec env: train.py and eval_dexmachina.py read its attributes (curriculum, camera, demo).
-        self.env = vec_env.env
+        self.env: Any = vec_env.env  # Any: reads BaseEnv attributes that EnvInternals does not declare
         self.sim_device = rl_device
         self._clip_actions = getattr(self.env, "action_clip", 1.0)
         self.num_envs = getattr(self.env, "num_envs", 1)
@@ -244,7 +249,7 @@ class GenesisFlashSACWrapper(gym.Env):
             low=-self._clip_actions, high=self._clip_actions, shape=(self.num_actions,), dtype=np.float32
         )
 
-    def _built_from(self) -> "tuple[EnvSpec, dict[str, Any]]":
+    def _built_from(self) -> "tuple[EnvSpec, Mapping[str, Any]]":
         if self.vec_env.spec is None or self.vec_env.reward_overrides is None:
             raise ValueError(
                 "The vec env was not built with DexMachinaVecEnv.from_spec, so it does not know its EnvSpec. "
@@ -258,13 +263,17 @@ class GenesisFlashSACWrapper(gym.Env):
         return self._built_from()[0]
 
     @property
-    def reward_overrides(self) -> dict[str, Any]:
+    def reward_overrides(self) -> Mapping[str, Any]:
         return self._built_from()[1]
 
-    def reset(self, seed=None, options=None):
+    def reset(  # pyright: ignore[reportIncompatibleMethodOverride]  (vec env takes no keyword-only seed)
+        self, seed: int | None = None, options: dict[str, Any] | None = None
+    ) -> tuple[torch.Tensor, dict[str, Any]]:
         return self.vec_env.reset()
 
-    def step(self, actions):
+    def step(  # pyright: ignore[reportIncompatibleMethodOverride]  (vector env: tensors, not scalars)
+        self, actions: torch.Tensor | NDArray
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
         if not isinstance(actions, torch.Tensor):
             actions = torch.tensor(actions, dtype=torch.float32, device=self.sim_device)
         else:
@@ -285,8 +294,9 @@ class GenesisFlashSACWrapper(gym.Env):
 
         infos = {"final_obs": vec_info["final_obs"]}
 
-        if hasattr(self.env, "rew_dict") and isinstance(self.env.rew_dict, dict):
-            infos.update(TrackingErrors.from_rew_dict(self.env.rew_dict).log_means())
+        rew_dict = getattr(self.env, "rew_dict", None)
+        if isinstance(rew_dict, dict):
+            infos.update(TrackingErrors.from_rew_dict(cast(dict[str, torch.Tensor], rew_dict)).log_means())
 
         for param_name in ["kp", "kv", "fr", "kp_lower", "kv_lower", "fr_lower"]:
             if hasattr(self.env, param_name):
@@ -311,19 +321,19 @@ class GenesisFlashSACWrapper(gym.Env):
                 "Rendering a video frame with the DexMachina camera failed (cause above), so the video would be "
                 "black or incomplete. Fix the cause, or set num_record_episodes=0 to train without videos."
             ) from e
-        image = render_out[0] if isinstance(render_out, tuple) else render_out
+        image = cast(torch.Tensor | NDArray, render_out[0] if isinstance(render_out, tuple) else render_out)
         if isinstance(image, torch.Tensor):
-            image = image.cpu().numpy()
+            image = cast(NDArray, image.cpu().numpy())  # pyright: ignore[reportUnknownMemberType]
         image = to_uint8_rgb(image)
         if image.ndim == IMAGE_NDIM:
             image = image[np.newaxis, ...]
         return image
 
-    def set_curriculum(self, epoch):
+    def set_curriculum(self, epoch: int) -> None:
         if hasattr(self.env, "set_curriculum"):
             self.env.set_curriculum(epoch)
 
-    def __getattr__(self, name):
+    def __getattr__(self, name: str) -> Any:
         return getattr(self.env, name)
 
     def close(self):
