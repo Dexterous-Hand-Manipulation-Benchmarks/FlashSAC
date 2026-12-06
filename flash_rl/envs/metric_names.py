@@ -32,6 +32,13 @@ TRACKING_METRICS = (
     KEYPOINT_DIST_METRIC,
 )
 
+# Both adapters: what the non-finite reward policy (flash_rl/envs/nonfinite_reward.py) counted per logging interval,
+# the running total, and the share of env steps that ended an episode as a NaN state.
+NONFINITE_REWARD_COUNT_METRIC = f"{TRAIN_PREFIX}nonfinite_reward_count"
+NONFINITE_REWARD_FRAC_METRIC = f"{TRAIN_PREFIX}nonfinite_reward_frac"
+NONFINITE_REWARD_COUNT_TOTAL_METRIC = f"{TRAIN_PREFIX}nonfinite_reward_count_total"
+NAN_END_FRAC_METRIC = f"{TRAIN_PREFIX}nan_end_frac"
+
 # DexJoCo: names under which the wrapper reports the ended episodes. They follow DexMachina's train/ and env/
 # convention. Not success_rate or eval/success_5cm: the benchmark logger maps those to DexMachina's metrics.
 SUCCESS_METRIC = f"{TRAIN_PREFIX}success"

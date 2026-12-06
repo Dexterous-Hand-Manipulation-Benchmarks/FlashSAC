@@ -3,7 +3,7 @@ import json
 import os
 import re
 from collections import defaultdict
-from collections.abc import MutableMapping, Sequence
+from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -49,7 +49,11 @@ from flash_rl.envs.dexmachina import (
     curriculum_epoch,
     to_uint8_rgb,
 )
+from flash_rl.envs.nonfinite_reward import NONFINITE_REWARD_KEY, NonfiniteReward
 from flash_rl.types import Tensor as FlashTensor
+
+# The evaluation never trains on the rewards it steps, and saved run configs from before the key existed lack it.
+EVAL_NONFINITE_REWARD = NonfiniteReward.ZERO
 
 # Force global initialization of Genesis and make gs.init idempotent
 _orig_gs_init = gs.init
@@ -550,6 +554,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     run_benchmark(args)
 
 
+def eval_env_kwargs(env_config: Mapping[str, Any]) -> dict[str, Any]:
+    """The run config's env kwargs with the non-finite reward policy the evaluation uses, whatever the run set."""
+    return {**env_config, NONFINITE_REWARD_KEY: EVAL_NONFINITE_REWARD.value}
+
+
 def run_old_protocol(args: argparse.Namespace) -> None:
     if args.video:
         enable_video_recording()
@@ -557,7 +566,7 @@ def run_old_protocol(args: argparse.Namespace) -> None:
     config_dir = os.path.abspath(args.config_path)
     cfg, train_env_scale = compose_eval_config(config_dir, args.config_name, args.overrides)
 
-    train_env, eval_env, _ = create_envs(**cfg.env)
+    train_env, eval_env, _ = create_envs(**eval_env_kwargs(cfg.env))
     target_env = eval_env if eval_env is not None else train_env
     uenv = getattr(target_env, "env", getattr(target_env, "base_env", getattr(target_env, "unwrapped", target_env)))
     device = torch.device(args.device)

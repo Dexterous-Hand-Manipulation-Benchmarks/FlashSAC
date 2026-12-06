@@ -35,3 +35,5 @@ env:
   bootstrap_on_timeout: ${agent.bootstrap_on_timeout}
   n_step: ${n_step}
   use_effective_gamma: ${agent.use_effective_gamma}
+  # What the wrapper does with a non-finite reward: zero (replace NaN and +-inf entries by 0 and count them) or raise.
+  nonfinite_reward: 'raise'

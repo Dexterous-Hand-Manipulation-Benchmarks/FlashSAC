@@ -24,6 +24,7 @@ from flash_rl.envs.metric_names import (
     SUCCESS_2CM_METRIC,
     SUCCESS_5CM_METRIC,
 )
+from flash_rl.envs.nonfinite_reward import NonfiniteCounters, NonfiniteReward, sanitize_reward
 
 if TYPE_CHECKING:
     from dexmachina.envs.spec import EnvSpec
@@ -219,17 +220,19 @@ def to_uint8_rgb(image: np.ndarray) -> np.ndarray:
 
 
 class GenesisFlashSACWrapper(gym.Env):
-    """Gymnasium wrapper around a DexMachinaVecEnv: adds the tracking metrics to the infos and forwards unknown
-    attributes to the BaseEnv."""
+    """Gymnasium wrapper around a DexMachinaVecEnv: adds the tracking metrics to the infos, applies the non-finite
+    reward policy and forwards unknown attributes to the BaseEnv."""
 
-    def __init__(self, vec_env: "DexMachinaVecEnv", rl_device: str = "cuda:0"):
+    def __init__(self, vec_env: "DexMachinaVecEnv", nonfinite_reward: NonfiniteReward, rl_device: str = "cuda:0"):
         super().__init__()
         self.vec_env = vec_env
+        self.nonfinite_reward = nonfinite_reward
         # The BaseEnv under the vec env: train.py and eval_dexmachina.py read its attributes (curriculum, camera, demo).
         self.env = vec_env.env
         self.sim_device = rl_device
         self._clip_actions = getattr(self.env, "action_clip", 1.0)
         self.num_envs = getattr(self.env, "num_envs", 1)
+        self._nonfinite_counters = NonfiniteCounters(rl_device, self.num_envs)
 
         # Observation and action dimensions
         self.num_obs = self.env.obs_dim
@@ -281,9 +284,8 @@ class GenesisFlashSACWrapper(gym.Env):
 
         obs, rew, terminated, truncated, vec_info = self.vec_env.step(actions)
 
-        # dexmachina only replaces the rewards of NaN envs (base_env.py:734-736); kept from the previous wrapper.
-        if torch.isnan(rew).any():
-            rew = torch.nan_to_num(rew, nan=0.0, posinf=0.0, neginf=0.0)
+        rew = sanitize_reward(rew, obs, vec_info["final_obs"], self.nonfinite_reward, self._nonfinite_counters)
+        self._nonfinite_counters.count_step(vec_info["end_cause"].nan)
 
         infos = {"final_obs": vec_info["final_obs"]}
 
@@ -298,6 +300,13 @@ class GenesisFlashSACWrapper(gym.Env):
         infos["episode_info"] = summarize_per_env(vec_info["log"])
 
         return obs, rew, terminated, truncated, infos
+
+    def take_nonfinite_metrics(self) -> dict[str, float]:
+        """The non-finite counts of the interval since the last call, and the running total."""
+        return self._nonfinite_counters.take_metrics()
+
+    def nonfinite_reward_total(self) -> int:
+        return self._nonfinite_counters.total()
 
     def render(self):
         camera = getattr(self.env, "_floating_camera", None)
@@ -420,7 +429,9 @@ def make_dexmachina_eval_env(train_env: GenesisFlashSACWrapper, device: str) -> 
     # The eval env uses dexmachina's default reward, not the run's reward overrides: benchmark eval compares
     # success and ADD across methods.
     eval_env = make_eval_env(train_env.env_spec, device)
-    return GenesisFlashSACWrapper(DexMachinaVecEnv(cast(EnvInternals, eval_env)), rl_device=device)
+    return GenesisFlashSACWrapper(
+        DexMachinaVecEnv(cast(EnvInternals, eval_env)), train_env.nonfinite_reward, rl_device=device
+    )
 
 
 def refuse_resume_with_fixed_schedule(

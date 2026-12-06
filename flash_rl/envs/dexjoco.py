@@ -24,6 +24,7 @@ from flash_rl.envs.metric_names import (
     NAN_RATE_METRIC,
     SUCCESS_METRIC,
 )
+from flash_rl.envs.nonfinite_reward import NonfiniteCounters, NonfiniteReward, sanitize_reward
 
 if TYPE_CHECKING:
     from dexjoco_env.eval_protocol import EvalScene
@@ -74,6 +75,7 @@ class DexJocoEnvConfig:
     num_train_envs: int
     num_eval_envs: int
     seed: int
+    nonfinite_reward: NonfiniteReward
 
     @classmethod
     def from_hydra(cls, hydra_kwargs: Mapping[str, Any]) -> "DexJocoEnvConfig":
@@ -92,6 +94,7 @@ class DexJocoEnvConfig:
             num_train_envs=int(hydra_kwargs["num_train_envs"]),
             num_eval_envs=int(hydra_kwargs["num_eval_envs"]),
             seed=int(hydra_kwargs["seed"]),
+            nonfinite_reward=NonfiniteReward.from_hydra(hydra_kwargs),
         )
         _check_n_step(int(hydra_kwargs["n_step"]), bool(hydra_kwargs["use_effective_gamma"]))
         if not config.bootstrap_on_timeout:
@@ -130,14 +133,16 @@ def check_task_spec(config: DexJocoEnvConfig, spec: "TaskSpec") -> None:
 
 
 class DexJocoFlashSACWrapper(gym.Env[Any, Any]):
-    """Gymnasium wrapper around a DexJocoVecEnv: reduces the per-episode log to FlashSAC's metrics and refuses
-    non-finite observations."""
+    """Gymnasium wrapper around a DexJocoVecEnv: reduces the per-episode log to FlashSAC's metrics and applies the
+    non-finite reward policy."""
 
     def __init__(self, pool: "DexJocoVecEnv", config: DexJocoEnvConfig) -> None:
         super().__init__()
         check_task_spec(config, pool.spec)
         self.pool = pool
+        self.nonfinite_reward = config.nonfinite_reward
         self.num_envs = pool.num_envs
+        self._nonfinite_counters = NonfiniteCounters(pool.device, pool.num_envs)
         self.num_obs = pool.obs_dim
         self.num_actions = pool.action_dim
         self.observation_space = gym.spaces.Box(low=-np.inf, high=np.inf, shape=(self.num_obs,), dtype=np.float32)
@@ -153,15 +158,17 @@ class DexJocoFlashSACWrapper(gym.Env[Any, Any]):
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
         obs, reward, terminated, truncated, pool_info = self.pool.step(action)
         final_obs = pool_info["final_obs"]
-        if not torch.isfinite(torch.stack((obs, final_obs))).all():  # one reduction, one device sync
-            name = "final_obs" if torch.isfinite(obs).all() else "next observation"
-            raise ValueError(
-                f"the pool returned a non-finite {name}. One non-finite row in a batch corrupts the critic's "
-                "statistics for every row, and the update's nan_to_num would hide it. The worker should turn a "
-                "diverged simulation into a finite terminal row; fix that in dexjoco_env."
-            )
+        reward = sanitize_reward(reward, obs, final_obs, self.nonfinite_reward, self._nonfinite_counters)
+        self._nonfinite_counters.count_step(pool_info["end_cause"].nan)
         infos: dict[str, Any] = {"final_obs": final_obs, "episode_means": self._episode_means(pool_info)}
         return obs, reward, terminated, truncated, infos
+
+    def take_nonfinite_metrics(self) -> dict[str, float]:
+        """The non-finite counts of the interval since the last call, and the running total."""
+        return self._nonfinite_counters.take_metrics()
+
+    def nonfinite_reward_total(self) -> int:
+        return self._nonfinite_counters.total()
 
     def _episode_means(self, pool_info: Mapping[str, Any]) -> tuple[EpisodeMean, ...]:
         """Per metric the mean over the episodes that ended in this step, weighted by how many have a value: an

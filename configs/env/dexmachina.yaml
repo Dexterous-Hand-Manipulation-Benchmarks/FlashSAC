@@ -23,3 +23,5 @@ env:
   # Curriculum length in epochs: train.py spreads them evenly over the run. Must equal the benchmark task's value
   # (BENCHMARK_TASK in dexmachina), otherwise the run is refused.
   max_epochs: 10000
+  # What the wrapper does with a non-finite reward: zero (replace NaN and +-inf entries by 0 and count them) or raise.
+  nonfinite_reward: 'zero'
