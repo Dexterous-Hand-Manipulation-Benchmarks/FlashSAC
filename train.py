@@ -124,6 +124,12 @@ def run(args: argparse.Namespace) -> None:
     # configs
     ###############################
     cfg = compose_config(args.config_path, args.config_name, args.overrides)
+    if int(cfg.num_interaction_steps) < 1:
+        raise ValueError(
+            f"num_interaction_steps is {cfg.num_interaction_steps}: num_env_steps ({cfg.num_env_steps}) is below "
+            f"num_train_envs ({cfg.num_train_envs}), so the loop would not run a single step. "
+            "Raise num_env_steps or lower num_train_envs."
+        )
     if cfg.env.env_type == "dexmachina" and not args.allow_dirty_dexmachina:
         refuse_dirty_dexmachina()
     if cfg.env.env_type == "dexjoco" and not args.allow_dirty_dexjoco:
@@ -334,7 +340,7 @@ def run(args: argparse.Namespace) -> None:
                         raw_gains[k] = val
 
                     # 2. Populate pre-registered curriculum progress metrics
-                    curriculum_logs["env/curriculum_epoch"] = epoch  # pyright: ignore[reportPossiblyUnboundVariable]
+                    curriculum_logs["env/curriculum_epoch"] = current_epoch
                     curr_step = getattr(
                         curr,
                         "curriculum_step",
@@ -377,7 +383,7 @@ def run(args: argparse.Namespace) -> None:
                         # Terminal Table Output
                         print("\n" + "=" * 62)
                         print(
-                            f" [CURRICULUM UPDATE DETECTED] Epoch {epoch} | Step"  # pyright: ignore[reportPossiblyUnboundVariable]
+                            f" [CURRICULUM UPDATE DETECTED] Epoch {current_epoch} | Step"
                             f" {interaction_step}"
                         )
                         print("=" * 62)
@@ -392,7 +398,7 @@ def run(args: argparse.Namespace) -> None:
                         if curriculum_history_table is not None:
                             curriculum_history_table.add_data(
                                 interaction_step,
-                                epoch,  # pyright: ignore[reportPossiblyUnboundVariable]
+                                current_epoch,
                                 raw_gains.get("kp", 0.0),
                                 raw_gains.get("kv", 0.0),
                                 raw_gains.get("fr", 0.0),
@@ -438,6 +444,7 @@ def run(args: argparse.Namespace) -> None:
     video_info = record_video(agent, record_env, cfg.num_record_episodes, cfg.env.env_type)
     logger.update_metric(**eval_info)
     logger.update_metric(**video_info)
+    # The loop ran at least once: num_interaction_steps >= 1 is checked at the start.
     logger.log_metric(step=env_step)  # pyright: ignore[reportPossiblyUnboundVariable]
     logger.reset()
     if has_nonfinite_guard:
