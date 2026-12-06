@@ -157,9 +157,7 @@ class DexJocoFlashSACWrapper(gym.Env[Any, Any]):
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
         obs, reward, terminated, truncated, pool_info = self.pool.step(action)
         final_obs = pool_info["final_obs"]
-        reward = self.nonfinite_guard.step(
-            reward, pool_info["end_cause"].nan, refused={"obs": obs, "final_obs": final_obs}
-        )
+        reward = self.nonfinite_guard.step(reward, pool_info["end_cause"].nan, obs, final_obs)
         infos: dict[str, Any] = {"final_obs": final_obs, "episode_means": self._episode_means(pool_info)}
         return obs, reward, terminated, truncated, infos
 

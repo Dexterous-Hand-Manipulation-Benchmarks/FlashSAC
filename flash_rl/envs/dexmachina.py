@@ -281,7 +281,7 @@ class GenesisFlashSACWrapper(gym.Env):
 
         obs, rew, terminated, truncated, vec_info = self.vec_env.step(actions)
 
-        rew = self.nonfinite_guard.step(rew, vec_info["end_cause"].nan, refused={})
+        rew = self.nonfinite_guard.step(rew, vec_info["end_cause"].nan)
 
         infos = {"final_obs": vec_info["final_obs"]}
 
@@ -450,12 +450,12 @@ def check_env_step_budget(env: GenesisFlashSACWrapper, num_env_steps: int) -> No
     if budget is None:
         raise ValueError("the env spec has no budget_env_steps; the benchmark task sets it, so build the spec from it.")
     num_envs = env.env_spec.num_envs
-    trained_steps = int(num_env_steps / num_envs)
+    trained_steps = num_env_steps // num_envs
     trained = trained_steps * num_envs
     if trained_steps != interaction_steps(budget, num_envs):
         raise ValueError(
-            f"num_env_steps {num_env_steps} trains {trained} env steps (the loop runs int(num_env_steps / "
-            f"{num_envs}) interaction steps), but the task's budget is {budget}; a run must reach it within one "
+            f"num_env_steps {num_env_steps} trains {trained} env steps (the loop runs num_env_steps // "
+            f"{num_envs} interaction steps), but the task's budget is {budget}; a run must reach it within one "
             f"interaction step, so {budget}..{budget + num_envs - 1}. The fixed curriculum schedule is a fraction of "
             f"the budget, so a different length would end it early or never. Set num_env_steps to the smallest "
             f"multiple of {num_envs} that is at least {budget}."

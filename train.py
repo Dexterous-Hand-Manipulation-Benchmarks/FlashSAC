@@ -39,6 +39,7 @@ from flash_rl.common.torch_precision import enable_fast_matmul
 from flash_rl.envs import create_envs
 from flash_rl.envs.dexjoco import (
     DexJocoEnvConfig,
+    DexJocoFlashSACWrapper,
     check_env_step_count,
     check_trained_env_steps,
     evaluate_dexjoco_final,
@@ -46,6 +47,7 @@ from flash_rl.envs.dexjoco import (
 )
 from flash_rl.envs.dexjoco import save_run_files as save_dexjoco_run_files
 from flash_rl.envs.dexmachina import (
+    GenesisFlashSACWrapper,
     check_curriculum_saw_the_trained_steps,
     check_env_step_budget,
     curriculum_epoch,
@@ -59,8 +61,6 @@ from flash_rl.envs.metric_names import NONFINITE_REWARD_COUNT_TOTAL_METRIC, TRAC
 from flash_rl.evaluation import evaluate, record_video
 from flash_rl.types import NDArray, Tensor
 
-# The envs whose wrappers have a `nonfinite_guard`; keep in sync with the wrappers in flash_rl/envs.
-NONFINITE_POLICY_ENV_TYPES = ("dexmachina", "dexjoco")
 
 try:  # unified W&B logging when run from the dexhand-bench umbrella repo
     from dexhand_bench.wandb_logger import UniversalLogger
@@ -152,6 +152,7 @@ def run(args: argparse.Namespace) -> None:
     enable_fast_matmul()
 
     train_env, eval_env, record_env, agent = create_envs_and_agent(cfg)
+    has_nonfinite_guard = isinstance(train_env, (GenesisFlashSACWrapper, DexJocoFlashSACWrapper))
 
     #############################
     # train
@@ -402,7 +403,7 @@ def run(args: argparse.Namespace) -> None:
                         last_logged_gains = raw_gains.copy()
 
                 logger.update_metric(**curriculum_logs)
-                if cfg.env.env_type in NONFINITE_POLICY_ENV_TYPES:
+                if has_nonfinite_guard:
                     logger.update_metric(**train_env.nonfinite_guard.take_metrics())
                 logger.log_metric(step=env_step)
                 logger.reset()
@@ -435,7 +436,7 @@ def run(args: argparse.Namespace) -> None:
     logger.update_metric(**video_info)
     logger.log_metric(step=env_step)
     logger.reset()
-    if cfg.env.env_type in NONFINITE_POLICY_ENV_TYPES:
+    if has_nonfinite_guard:
         if isinstance(logger, WandbTrainerLogger):
             logger.run.summary[NONFINITE_REWARD_COUNT_TOTAL_METRIC] = train_env.nonfinite_guard.total()
         mark_training_finished(Path(save_path_base))

@@ -37,24 +37,30 @@ class NonfiniteReward(Enum):
         except ValueError:
             raise ValueError(
                 f"env.{NONFINITE_REWARD_KEY} is {value!r}, expected one of {options}. 'zero' replaces non-finite "
-                "reward entries by 0 and counts them; 'raise' stops the run at the first non-finite reward, "
-                "observation or final observation."
+                "reward entries by 0 and counts them; 'raise' stops the run at the first non-finite reward. DexJoCo "
+                "stops on a non-finite observation in either mode."
             ) from None
 
 
-def refuse_nonfinite(terms: Mapping[str, torch.Tensor]) -> None:
+def _refuse_nonfinite(terms: Mapping[str, torch.Tensor], policy: NonfiniteReward) -> None:
     """Raises if any env's row of any of the (num_envs, ...) tensors has a non-finite value: one reduction, one sync."""
     rows_ok = torch.stack([torch.isfinite(term).reshape(term.shape[0], -1).all(dim=1) for term in terms.values()])
     if rows_ok.all():  # the one sync
         return
-    details = "; ".join(
-        f"{name}: envs {_named_env_ids(~ok)}" for name, ok in zip(terms, rows_ok, strict=True) if not ok.all()
-    )
+    failed = {name: ok for name, ok in zip(terms, rows_ok, strict=True) if not ok.all()}
+    details = "; ".join(f"{name}: envs {_named_env_ids(~ok)}" for name, ok in failed.items())
+    hints: list[str] = []
+    if "reward" in failed and policy is NonfiniteReward.RAISE:
+        hints.append(f"env.{NONFINITE_REWARD_KEY}=zero replaces a non-finite reward by 0 and counts it")
+    if failed.keys() & {"obs", "final_obs"}:
+        hints.append(
+            "a non-finite observation is never replaced: the env produced it, so look at the simulation state or "
+            "the observation code that built it for those envs"
+        )
     raise ValueError(
         f"a non-finite value reached the training loop ({details}). One non-finite row in a batch corrupts the "
         "critic's statistics for every row, and the update's nan_to_num would hide it. Fix the env so that a "
-        "diverged simulation ends as a finite terminal row. For a non-finite reward only, "
-        f"env.{NONFINITE_REWARD_KEY}=zero replaces it by 0 and counts it; obs and final_obs are always refused."
+        f"diverged simulation ends as a finite terminal row. {'; '.join(hints)}."
     )
 
 
@@ -67,8 +73,8 @@ def _named_env_ids(bad_rows: torch.Tensor) -> str:
 class NonfiniteRewardGuard:
     """What a wrapper does with the non-finite values of one env step, and the counts it keeps for the logger.
 
-    The counts live on the device, so a step costs no sync in ZERO mode; `take_metrics` reads them once per logging
-    interval.
+    The counts live on the device. A step costs one sync when it checks tensors (RAISE mode, or observations given)
+    and none otherwise; `take_metrics` reads the counts once per logging interval.
     """
 
     def __init__(self, policy: NonfiniteReward, device: str | torch.device, num_envs: int) -> None:
@@ -80,21 +86,28 @@ class NonfiniteRewardGuard:
         self._nonfinite_rewards_total = torch.zeros((), dtype=torch.long, device=device)
 
     def step(
-        self, reward: torch.Tensor, nan_ends: torch.Tensor, refused: Mapping[str, torch.Tensor]
+        self,
+        reward: torch.Tensor,
+        nan_ends: torch.Tensor,
+        obs: torch.Tensor | None = None,
+        final_obs: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """The reward the training loop stores; counts the step and the envs whose episode ended as a NaN state.
 
-        `refused` are the (num_envs, ...) tensors that raise on a non-finite value whatever the policy. ZERO replaces
-        every non-finite reward entry (NaN and +-inf) by 0 and counts it; nothing else of the transition changes.
-        RAISE also refuses the reward, in the same reduction.
+        `obs` and `final_obs` (num_envs, ...) are checked only if given, and raise on a non-finite value whatever the
+        policy. ZERO replaces every non-finite reward entry (NaN and +-inf) by 0 and counts it; nothing else of the
+        transition changes. RAISE also refuses the reward, in the same reduction.
         """
         self._steps += 1
         self._nan_ends += nan_ends.sum()
+        observations = {
+            name: tensor for name, tensor in (("obs", obs), ("final_obs", final_obs)) if tensor is not None
+        }
         if self.policy is NonfiniteReward.RAISE:
-            refuse_nonfinite({"reward": reward, **refused})
+            _refuse_nonfinite({"reward": reward, **observations}, self.policy)
             return reward
-        if refused:
-            refuse_nonfinite(refused)
+        if observations:
+            _refuse_nonfinite(observations, self.policy)
         is_bad = ~torch.isfinite(reward)
         count = is_bad.sum()
         self._nonfinite_rewards += count
@@ -113,10 +126,7 @@ class NonfiniteRewardGuard:
                 "the training env."
             )
         counts = torch.stack((self._nonfinite_rewards, self._nan_ends, self._nonfinite_rewards_total))
-        nonfinite_rewards, nan_ends, total = cast(
-            list[int],
-            counts.tolist(),  # pyright: ignore[reportUnknownMemberType]
-        )
+        nonfinite_rewards, nan_ends, total = cast(list[int], counts.tolist())  # pyright: ignore[reportUnknownMemberType]
         env_steps = self._steps * self._num_envs
         self._steps = 0
         self._nonfinite_rewards.zero_()
