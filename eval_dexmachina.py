@@ -42,11 +42,11 @@ from flash_rl.common.torch_precision import enable_fast_matmul
 from flash_rl.envs import create_envs
 from flash_rl.envs.dexmachina import (
     IMAGE_NDIM,
-    REPORTED_INTERACTION_STEPS,
     RGB_CHANNELS,
     RUN_CONFIG_FILENAME,
     compose_eval_config,
     curriculum_epoch,
+    reported_interaction_steps,
     to_uint8_rgb,
 )
 from flash_rl.envs.nonfinite_reward import NONFINITE_REWARD_KEY, NonfiniteReward
@@ -595,7 +595,7 @@ def run_old_protocol(args: argparse.Namespace) -> None:
 
     # PASS 1: ASSISTED EVALUATION (eval/assisted/*)
     if hasattr(uenv, "set_curriculum") and args.step is not None:
-        matched_epoch = curriculum_epoch(args.step, REPORTED_INTERACTION_STEPS, cfg.env.max_epochs)
+        matched_epoch = curriculum_epoch(args.step, reported_interaction_steps(), cfg.env.max_epochs)
         uenv.set_curriculum(matched_epoch)
         print(f"[INFO] Pass 1: Active curriculum epoch set to {matched_epoch}")
 

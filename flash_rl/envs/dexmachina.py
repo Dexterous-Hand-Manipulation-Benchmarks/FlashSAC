@@ -48,9 +48,7 @@ DEFAULT_RETARGET_NAME = "para"
 
 # Size of the reported runs (NUM_ENV_STEPS and NUM_TRAIN_ENVS in scripts/flashsac/train.sh); runs of another size
 # need their own values until eval reads them from the run's config.
-REPORTED_ENV_STEPS = 50_000_896
 REPORTED_NUM_TRAIN_ENVS = 1024
-REPORTED_INTERACTION_STEPS = REPORTED_ENV_STEPS // REPORTED_NUM_TRAIN_ENVS
 # The evaluation runs one env per kind, whatever the run it evaluates used.
 EVAL_ENV_COUNT_OVERRIDES = ("env.num_train_envs=1", "env.num_eval_envs=1", "env.num_record_envs=1")
 
@@ -437,14 +435,24 @@ def refuse_resume_with_fixed_schedule(
         )
 
 
+def reported_interaction_steps() -> int:
+    """Interaction steps of the reported runs: the task's budget in env steps, rounded up for their env count."""
+    from dexmachina.envs.benchmark_task import BENCHMARK_BUDGET_ENV_STEPS, interaction_steps  # noqa: PLC0415
+
+    return interaction_steps(BENCHMARK_BUDGET_ENV_STEPS, REPORTED_NUM_TRAIN_ENVS)
+
+
 def check_env_step_budget(env: GenesisFlashSACWrapper, num_env_steps: int) -> None:
     """Raises unless the training loop's env steps reach the task's budget, to within one interaction step."""
+    from dexmachina.envs.benchmark_task import interaction_steps  # noqa: PLC0415
+
     budget = env.env_spec.budget_env_steps
     if budget is None:
         raise ValueError("the env spec has no budget_env_steps; the benchmark task sets it, so build the spec from it.")
     num_envs = env.env_spec.num_envs
-    trained = int(num_env_steps / num_envs) * num_envs
-    if not budget <= trained < budget + num_envs:
+    trained_steps = int(num_env_steps / num_envs)
+    trained = trained_steps * num_envs
+    if trained_steps != interaction_steps(budget, num_envs):
         raise ValueError(
             f"num_env_steps {num_env_steps} trains {trained} env steps (the loop runs int(num_env_steps / "
             f"{num_envs}) interaction steps), but the task's budget is {budget}; a run must reach it within one "
