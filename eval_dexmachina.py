@@ -52,8 +52,15 @@ from flash_rl.envs.dexmachina import (
 from flash_rl.envs.nonfinite_reward import NONFINITE_REWARD_KEY, NonfiniteReward
 from flash_rl.types import Tensor as FlashTensor
 
-# The evaluation never trains on the rewards it steps, and saved run configs from before the key existed lack it.
+# The evaluation never trains on the rewards it steps, so zeroing them cannot bias anything; saved run configs from
+# before the key existed lack it.
 EVAL_NONFINITE_REWARD = NonfiniteReward.ZERO
+
+
+def eval_env_kwargs(env_config: Mapping[str, Any]) -> dict[str, Any]:
+    """The run config's env kwargs with the non-finite reward policy the evaluation uses, whatever the run set."""
+    return {**env_config, NONFINITE_REWARD_KEY: EVAL_NONFINITE_REWARD.value}
+
 
 # Force global initialization of Genesis and make gs.init idempotent
 _orig_gs_init = gs.init
@@ -552,11 +559,6 @@ def main(argv: Sequence[str] | None = None) -> None:
             "directory name, so these arguments would be ignored. Drop them, or add --old-protocol."
         )
     run_benchmark(args)
-
-
-def eval_env_kwargs(env_config: Mapping[str, Any]) -> dict[str, Any]:
-    """The run config's env kwargs with the non-finite reward policy the evaluation uses, whatever the run set."""
-    return {**env_config, NONFINITE_REWARD_KEY: EVAL_NONFINITE_REWARD.value}
 
 
 def run_old_protocol(args: argparse.Namespace) -> None:

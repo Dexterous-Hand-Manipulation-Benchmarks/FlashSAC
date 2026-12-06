@@ -59,7 +59,7 @@ from flash_rl.envs.metric_names import NONFINITE_REWARD_COUNT_TOTAL_METRIC, TRAC
 from flash_rl.evaluation import evaluate, record_video
 from flash_rl.types import NDArray, Tensor
 
-# The envs whose wrappers apply the non-finite reward policy and report its counts.
+# The envs whose wrappers have a `nonfinite_guard`; keep in sync with the wrappers in flash_rl/envs.
 NONFINITE_POLICY_ENV_TYPES = ("dexmachina", "dexjoco")
 
 try:  # unified W&B logging when run from the dexhand-bench umbrella repo
@@ -403,7 +403,7 @@ def run(args: argparse.Namespace) -> None:
 
                 logger.update_metric(**curriculum_logs)
                 if cfg.env.env_type in NONFINITE_POLICY_ENV_TYPES:
-                    logger.update_metric(**train_env.take_nonfinite_metrics())
+                    logger.update_metric(**train_env.nonfinite_guard.take_metrics())
                 logger.log_metric(step=env_step)
                 logger.reset()
             # checkpointing
@@ -437,7 +437,7 @@ def run(args: argparse.Namespace) -> None:
     logger.reset()
     if cfg.env.env_type in NONFINITE_POLICY_ENV_TYPES:
         if isinstance(logger, WandbTrainerLogger):
-            logger.run.summary[NONFINITE_REWARD_COUNT_TOTAL_METRIC] = train_env.nonfinite_reward_total()
+            logger.run.summary[NONFINITE_REWARD_COUNT_TOTAL_METRIC] = train_env.nonfinite_guard.total()
         mark_training_finished(Path(save_path_base))
 
     train_env.close()

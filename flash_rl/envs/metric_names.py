@@ -32,8 +32,9 @@ TRACKING_METRICS = (
     KEYPOINT_DIST_METRIC,
 )
 
-# Both adapters: what the non-finite reward policy (flash_rl/envs/nonfinite_reward.py) counted per logging interval,
-# the running total, and the share of env steps that ended an episode as a NaN state.
+# Both adapters: what the non-finite reward guard (flash_rl/envs/nonfinite_reward.py) counted per logging interval,
+# the running total, and the share of env steps (envs x steps) that ended an episode as a NaN state. DexJoCo's
+# nan_rate below is a different quantity: the share of the ended episodes that ended as a NaN state.
 NONFINITE_REWARD_COUNT_METRIC = f"{TRAIN_PREFIX}nonfinite_reward_count"
 NONFINITE_REWARD_FRAC_METRIC = f"{TRAIN_PREFIX}nonfinite_reward_frac"
 NONFINITE_REWARD_COUNT_TOTAL_METRIC = f"{TRAIN_PREFIX}nonfinite_reward_count_total"
@@ -43,7 +44,7 @@ NAN_END_FRAC_METRIC = f"{TRAIN_PREFIX}nan_end_frac"
 # convention. Not success_rate or eval/success_5cm: the benchmark logger maps those to DexMachina's metrics.
 SUCCESS_METRIC = f"{TRAIN_PREFIX}success"
 EPISODE_LENGTH_METRIC = f"{TRAIN_PREFIX}ep_length"
-NAN_RATE_METRIC = f"{TRAIN_PREFIX}nan_rate"
+NAN_RATE_METRIC = f"{TRAIN_PREFIX}nan_rate"  # per ended episode; nan_end_frac above is per env step
 # Evaluation metrics: the dexjoco ones are not mapped to DexMachina's metrics by the benchmark logger (success_rate,
 # eval/success_5cm are); return and length use the shared names.
 EVAL_SUCCESS_METRIC = f"{EVAL_PREFIX}dexjoco_success"
