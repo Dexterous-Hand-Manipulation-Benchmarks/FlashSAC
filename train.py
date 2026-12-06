@@ -12,7 +12,7 @@ os.environ["XLA_FLAGS"] = "--xla_cpu_multi_thread_eigen=false intra_op_paralleli
 
 # Imported first on purpose: training misbehaved without it (cause not pinned down). DexJoCo runs do not use Genesis.
 if DEXJOCO_ENV_OVERRIDE not in sys.argv:
-    import genesis as gs  # noqa: F401 (unused on purpose)
+    import genesis as gs  # noqa: F401  # pyright: ignore[reportUnusedImport] (unused on purpose)
 
 # isort: split
 
@@ -85,7 +85,7 @@ def compose_config(config_path: str, config_name: str, overrides: list[str]) -> 
 def seed_global_rngs(seed: int) -> None:
     random.seed(seed)
     np.random.seed(seed)
-    torch.manual_seed(seed)  # seeds the CUDA generators too
+    torch.manual_seed(seed)  # pyright: ignore[reportUnknownMemberType]  # seeds the CUDA generators too
 
 
 def warmup_actions(action_space: Space[NDArray], num_envs: int) -> NDArray:
@@ -107,12 +107,14 @@ def create_envs_and_agent(
     # depend on what the build drew; seeding again makes the weights and exploration noise a function of the seed.
     seed_global_rngs(cfg.seed)
     # Gym spaces have their own RNG; the warm-up actions come from it.
-    train_env.action_space.seed(cfg.seed)
+    action_space = cast("Space[NDArray]", train_env.action_space)  # pyright: ignore[reportUnknownMemberType]
+    observation_space = cast("Space[NDArray]", train_env.observation_space)  # pyright: ignore[reportUnknownMemberType]
+    action_space.seed(cfg.seed)
 
     _, env_info = train_env.reset()
     agent = create_agent(
-        observation_space=train_env.observation_space,
-        action_space=train_env.action_space,
+        observation_space=observation_space,
+        action_space=action_space,
         env_info=env_info,
         cfg=cfg.agent,
     )
@@ -230,7 +232,7 @@ def run(args: argparse.Namespace) -> None:
                 "Ep Len",
             ]
         )
-    last_logged_gains = None
+    last_logged_gains: Optional[dict[str, float]] = None
     printed = False
 
     for interaction_step in tqdm.tqdm(range(1, int(cfg.num_interaction_steps + 1)), smoothing=0.1, mininterval=0.5):
@@ -333,7 +335,7 @@ def run(args: argparse.Namespace) -> None:
 
                     # 1. Populate current gain parameters (Scalar plots)
                     curr_gains = curr.get_current_gains()
-                    raw_gains = {}
+                    raw_gains: dict[str, float] = {}
                     for k, v in curr_gains.items():
                         val = float(v.mean().item() if hasattr(v, "mean") else v)
                         curriculum_logs[f"env/{k}"] = val
@@ -355,18 +357,19 @@ def run(args: argparse.Namespace) -> None:
                     if hasattr(curr, "task_grad"):
                         curriculum_logs["env/grad/task"] = float(curr.task_grad)
                     elif hasattr(curr, "grads") and isinstance(curr.grads, dict):
+                        grads = cast("dict[str, Any]", curr.grads)  # pyright: ignore[reportUnknownMemberType]
                         for g_name in ["task", "bc", "con", "imi"]:
-                            if g_name in curr.grads:
-                                curriculum_logs[f"env/grad/{g_name}"] = float(curr.grads[g_name])
+                            if g_name in grads:
+                                curriculum_logs[f"env/grad/{g_name}"] = float(grads[g_name])
 
                     # 4. Gating thresholds
                     rolling_task_rew = (
-                        float(np.mean(curr.task_rew_deque))
+                        float(np.mean(cast("list[float]", curr.task_rew_deque)))
                         if hasattr(curr, "task_rew_deque") and len(curr.task_rew_deque) > 0
                         else 0.0
                     )
                     rolling_ep_len = (
-                        float(np.mean(curr.ep_lens_deque))
+                        float(np.mean(cast("list[float]", curr.ep_lens_deque)))
                         if hasattr(curr, "ep_lens_deque") and len(curr.ep_lens_deque) > 0
                         else 0.0
                     )
@@ -396,7 +399,7 @@ def run(args: argparse.Namespace) -> None:
                         print("=" * 62 + "\n")
 
                         if curriculum_history_table is not None:
-                            curriculum_history_table.add_data(
+                            curriculum_history_table.add_data(  # pyright: ignore[reportUnknownMemberType]
                                 interaction_step,
                                 current_epoch,
                                 raw_gains.get("kp", 0.0),
