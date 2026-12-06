@@ -128,8 +128,9 @@ def run(args: argparse.Namespace) -> None:
     cfg = compose_config(args.config_path, args.config_name, args.overrides)
     if int(cfg.num_interaction_steps) < 1:
         raise ValueError(
-            f"num_interaction_steps is {cfg.num_interaction_steps}: num_env_steps ({cfg.num_env_steps}) is below "
-            f"num_train_envs ({cfg.num_train_envs}), so the loop would not run a single step. "
+            f"num_interaction_steps (num_env_steps / num_train_envs) is {cfg.num_interaction_steps}: num_env_steps "
+            f"({cfg.num_env_steps}) is below num_train_envs ({cfg.num_train_envs}), "
+            "so the loop would not run a single step. "
             "Raise num_env_steps or lower num_train_envs."
         )
     if cfg.env.env_type == "dexmachina" and not args.allow_dirty_dexmachina:
@@ -160,7 +161,8 @@ def run(args: argparse.Namespace) -> None:
     enable_fast_matmul()
 
     typed_train_env, typed_eval_env, typed_record_env, agent = create_envs_and_agent(cfg)
-    # The factory's type says NumPy; the DexMachina and DexJoCo envs run on torch tensors and have their own wrappers.
+    # The factory's return type says NumPy, but the DexMachina and DexJoCo envs run on torch tensors.
+    # Follow-up: type the factory's return, then drop these casts.
     train_env = cast(Any, typed_train_env)
     eval_env = cast(Any, typed_eval_env)
     record_env = cast(Any, typed_record_env)

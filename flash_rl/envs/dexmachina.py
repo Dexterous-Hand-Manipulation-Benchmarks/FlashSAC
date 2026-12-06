@@ -150,9 +150,13 @@ class TrackingErrors:
         return means
 
 
+# The configs use only int(); any other name fails with a NameError instead of running.
+EVAL_GLOBALS: dict[str, Any] = {"__builtins__": {"int": int}}
+
+
 def evaluate_expression(expression: str) -> Any:
-    # The ${eval:...} resolver of the Hydra configs; the strings come from our own YAML files and run overrides.
-    return eval(expression)
+    """The ${eval:...} resolver of the Hydra configs: int() and arithmetic on trusted config and override strings."""
+    return eval(expression, EVAL_GLOBALS)
 
 
 def compose_eval_config(
@@ -267,12 +271,14 @@ class GenesisFlashSACWrapper(gym.Env):
     def reward_overrides(self) -> Mapping[str, Any]:
         return self._built_from()[1]
 
-    def reset(  # pyright: ignore[reportIncompatibleMethodOverride]  (vec env takes no keyword-only seed)
+    # The vec env takes no keyword-only seed.
+    def reset(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, seed: int | None = None, options: dict[str, Any] | None = None
     ) -> tuple[torch.Tensor, dict[str, Any]]:
         return self.vec_env.reset()
 
-    def step(  # pyright: ignore[reportIncompatibleMethodOverride]  (vector env: tensors, not scalars)
+    # A vector env: tensors, not scalars.
+    def step(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, actions: torch.Tensor | NDArray
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
         if not isinstance(actions, torch.Tensor):
