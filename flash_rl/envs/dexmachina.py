@@ -47,8 +47,8 @@ SHORT_CLIP_NAMES = {"box": BOX_CLIP, "mixer": MIXER_CLIP}
 # Retargeting the demos were made with; Hydra passes it from configs/env/dexmachina.yaml.
 DEFAULT_RETARGET_NAME = "para"
 
-# Size of the reported runs (NUM_ENV_STEPS and NUM_TRAIN_ENVS in scripts/flashsac/train.sh); runs of another size
-# need their own values until eval reads them from the run's config.
+# Env count of the reported runs (NUM_TRAIN_ENVS in scripts/flashsac/train.sh); the run length derives from the
+# task budget. Runs of another size need their own value until eval reads it from the run's config.
 REPORTED_NUM_TRAIN_ENVS = 1024
 # The evaluation runs one env per kind, whatever the run it evaluates used.
 EVAL_ENV_COUNT_OVERRIDES = ("env.num_train_envs=1", "env.num_eval_envs=1", "env.num_record_envs=1")
@@ -151,6 +151,7 @@ class TrackingErrors:
 
 
 def evaluate_expression(expression: str) -> Any:
+    # The ${eval:...} resolver of the Hydra configs; the strings come from our own YAML files and run overrides.
     return eval(expression)
 
 
@@ -447,6 +448,7 @@ def refuse_resume_with_fixed_schedule(
 
 def reported_interaction_steps() -> int:
     """Interaction steps of the reported runs: the task's budget in env steps, rounded up for their env count."""
+    # Lazy: importing benchmark_task pulls in genesis, and DexJoCo runs must stay genesis-free.
     from dexmachina.envs.benchmark_task import BENCHMARK_BUDGET_ENV_STEPS, interaction_steps  # noqa: PLC0415
 
     return interaction_steps(BENCHMARK_BUDGET_ENV_STEPS, REPORTED_NUM_TRAIN_ENVS)
@@ -454,6 +456,7 @@ def reported_interaction_steps() -> int:
 
 def check_env_step_budget(env: GenesisFlashSACWrapper, num_env_steps: int) -> None:
     """Raises unless the training loop's env steps reach the task's budget, to within one interaction step."""
+    # Lazy for the same reason as in reported_interaction_steps.
     from dexmachina.envs.benchmark_task import interaction_steps  # noqa: PLC0415
 
     budget = env.env_spec.budget_env_steps

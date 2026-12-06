@@ -51,6 +51,7 @@ from flash_rl.envs.dexmachina import (
     check_curriculum_saw_the_trained_steps,
     check_env_step_budget,
     curriculum_epoch,
+    evaluate_expression,
     mark_training_finished,
     refuse_dirty_dexmachina,
     refuse_resume_with_fixed_schedule,
@@ -72,8 +73,7 @@ except ModuleNotFoundError as e:
 
 
 def compose_config(config_path: str, config_name: str, overrides: list[str]) -> DictConfig:
-    # eval resolver
-    OmegaConf.register_new_resolver("eval", lambda s: eval(s), replace=True)
+    OmegaConf.register_new_resolver("eval", evaluate_expression, replace=True)
 
     hydra.initialize(version_base=None, config_path=config_path)
     cfg = hydra.compose(config_name=config_name, overrides=overrides)

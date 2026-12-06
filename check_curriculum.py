@@ -2,7 +2,7 @@ import os
 from typing import Any, cast
 
 # Imported first on purpose: training misbehaved without it (cause not pinned down).
-import genesis as gs  # noqa: F401 (unused on purpose)  # pyright: ignore[reportUnusedImport]
+import genesis as gs  # noqa: F401  # pyright: ignore[reportUnusedImport]
 
 # isort: split
 
@@ -10,14 +10,9 @@ import hydra
 from omegaconf import OmegaConf
 
 from flash_rl.envs import create_envs
+from flash_rl.envs.dexmachina import evaluate_expression
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-
-
-
-def evaluate_expression(expression: str) -> Any:
-    return eval(expression)
-
 
 OmegaConf.register_new_resolver("eval", evaluate_expression, replace=True)
 

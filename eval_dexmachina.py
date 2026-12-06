@@ -101,7 +101,9 @@ CHECKPOINT_DIRNAME = re.compile(r"step(\d+)")
 OLD_PROTOCOL_ARGUMENTS = ("step", "num_episodes", "config_path", "config_name", "overrides", "video")
 BENCHMARK_ARGUMENTS = ("eval_seed", "allow_dirty_dexmachina")
 
-_original_init: Callable[..., None] = BaseEnv.__init__  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+_original_init: Callable[..., None] = (  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
+    BaseEnv.__init__
+)
 
 
 def _init_with_camera(self: BaseEnv, env_cfg: Any, *args: Any, **kwargs: Any) -> None:
@@ -197,11 +199,11 @@ def get_demo_state_tensor(uenv: Any, device: torch.device) -> torch.Tensor | Non
         obj_quat: Any = uenv.demo_data["obj_quat"]
         obj_arti: Any = uenv.demo_data["obj_arti"]
         if isinstance(obj_pos, torch.Tensor):
-            obj_pos = cast(Array, obj_pos.cpu().numpy())  # pyright: ignore[reportUnknownMemberType]
+            obj_pos = tensor_to_array(obj_pos)
         if isinstance(obj_quat, torch.Tensor):
-            obj_quat = cast(Array, obj_quat.cpu().numpy())  # pyright: ignore[reportUnknownMemberType]
+            obj_quat = tensor_to_array(obj_quat)
         if isinstance(obj_arti, torch.Tensor):
-            obj_arti = cast(Array, obj_arti.cpu().numpy())  # pyright: ignore[reportUnknownMemberType]
+            obj_arti = tensor_to_array(obj_arti)
         if obj_arti.ndim == 1:
             obj_arti = obj_arti[:, None]
         arr = np.concatenate([obj_pos, obj_quat, obj_arti], axis=1)
@@ -314,7 +316,7 @@ def run_eval_pass(
             stats_name=f"{file_tag}_add_stats.json",
             overwrite=True,
             output_cache=False,
-            cache_dir=None,  # pyright: ignore[reportArgumentType]  # load_part_verts (compute_add.py:65) reads it only when output_cache is set
+            cache_dir=None,
         )
     except Exception as e:
         raise RuntimeError(
