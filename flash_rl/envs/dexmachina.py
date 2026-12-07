@@ -10,11 +10,10 @@ import numpy as np
 import torch
 from omegaconf import DictConfig, OmegaConf
 
-from flash_rl.common.logger import IGNORED_KEYS, LOGGED_PREFIXES, METRIC_MAPPING
+from flash_rl.common.logger import IGNORED_KEYS, LOGGED_PREFIXES
 from flash_rl.envs.metric_names import (
     ARTI_DIST_METRIC,
     ENV_PREFIX,
-    EVAL_PREFIX,
     KEYPOINT_DIST_METRIC,
     MAX_SUFFIX,
     MIN_SUFFIX,
@@ -68,23 +67,13 @@ TRAINING_FINISHED_FILENAME = "training_finished"
 def logged_name(key: str) -> str:
     """The name under which the logger forwards a dexmachina log key to W&B.
 
-    Keys with another prefix than the logger forwards (grad/...) keep their name and stay dropped by the logger.
-    The log holds training-env values only, which must never be logged under an eval/ name (those are the
-    evaluation's), so a key that would end there is an error.
+    A key already under a prefix the logger forwards (train/, grad/, ...) keeps its name; any other key gets the
+    env/ prefix. The log's keys never go through METRIC_MAPPING: eval/ names belong to the evaluation, and the
+    evaluation env's per-env values (add, success_2cm, ...) sit in the same log.
     """
-    if key in METRIC_MAPPING:
-        name = METRIC_MAPPING[key]
-    elif key.startswith(LOGGED_PREFIXES) or "/" in key:
-        name = key
-    else:
-        name = ENV_PREFIX + key
-    if name.startswith(EVAL_PREFIX):
-        raise ValueError(
-            f"dexmachina log key '{key}' would be logged as '{name}', but the log holds training-env values and "
-            f"eval/ names belong to the evaluation, so the training values would mix into its averages. Rename the "
-            f"key in dexmachina's log, or report it under a train/ or env/ name like TrackingErrors does."
-        )
-    return name
+    if key.startswith(LOGGED_PREFIXES) or "/" in key:
+        return key
+    return ENV_PREFIX + key
 
 
 def summarize_per_env(log: Mapping[str, Any]) -> dict[str, Any]:
@@ -157,7 +146,6 @@ class TrackingErrors:
         return means
 
 
-# dexmachina's log keys that TrackingErrors reports; summarize_per_env leaves them out.
 TRACKING_LOG_KEYS = tuple(field.name for field in fields(TrackingErrors))
 
 # The configs use only int(); any other name fails with a NameError instead of running.
