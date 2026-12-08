@@ -4,13 +4,13 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
 
-import gymnasium as gym
 import hydra
 import numpy as np
 import torch
 from omegaconf import DictConfig, OmegaConf
 
 from flash_rl.common.logger import IGNORED_KEYS, LOGGED_PREFIXES
+from flash_rl.envs.contract_wrapper import ContractVecEnvWrapper
 from flash_rl.envs.metric_names import (
     ARTI_DIST_METRIC,
     ENV_PREFIX,
@@ -24,7 +24,7 @@ from flash_rl.envs.metric_names import (
     SUCCESS_2CM_METRIC,
     SUCCESS_5CM_METRIC,
 )
-from flash_rl.envs.nonfinite_reward import NonfiniteReward, NonfiniteRewardGuard
+from flash_rl.envs.nonfinite_reward import NonfiniteReward
 from flash_rl.types import NDArray
 
 if TYPE_CHECKING:
@@ -225,32 +225,19 @@ def to_uint8_rgb(image: NDArray) -> NDArray:
     return image
 
 
-class GenesisFlashSACWrapper(gym.Env):
-    """Gymnasium wrapper around a DexMachinaVecEnv: adds the tracking metrics to the infos, applies the non-finite
-    reward policy and forwards unknown attributes to the BaseEnv."""
+class GenesisFlashSACWrapper(ContractVecEnvWrapper["DexMachinaVecEnv"]):
+    """Wrapper around a DexMachinaVecEnv: adds the tracking metrics to the infos, applies the non-finite reward
+    policy and forwards unknown attributes to the BaseEnv."""
 
     def __init__(self, vec_env: "DexMachinaVecEnv", nonfinite_reward: NonfiniteReward, rl_device: str = "cuda:0"):
-        super().__init__()
-        self.vec_env = vec_env
         # The BaseEnv under the vec env: train.py and eval_dexmachina.py read its attributes (curriculum, camera, demo).
         self.env: Any = vec_env.env  # Any: reads BaseEnv attributes that EnvInternals does not declare
-        self.sim_device = rl_device
         self._clip_actions = getattr(self.env, "action_clip", 1.0)
-        self.num_envs = getattr(self.env, "num_envs", 1)
-        self.nonfinite_guard = NonfiniteRewardGuard(nonfinite_reward, rl_device, self.num_envs)
-
-        # Observation and action dimensions
-        self.num_obs = self.env.obs_dim
-        self.num_actions = self.env.action_dim
+        super().__init__(
+            vec_env, nonfinite_reward, rl_device, self.env.obs_dim, self.env.action_dim, self._clip_actions
+        )
+        self.sim_device = rl_device
         self.max_episode_steps = getattr(self.env, "max_episode_length", 200)
-
-        # Gymnasium Spaces
-        self.observation_space = gym.spaces.Box(
-            low=-np.inf, high=np.inf, shape=(self.num_obs,), dtype=np.float32
-        )
-        self.action_space = gym.spaces.Box(
-            low=-self._clip_actions, high=self._clip_actions, shape=(self.num_actions,), dtype=np.float32
-        )
 
     def _built_from(self) -> "tuple[EnvSpec, Mapping[str, Any]]":
         if self.vec_env.spec is None or self.vec_env.reward_overrides is None:
@@ -275,10 +262,7 @@ class GenesisFlashSACWrapper(gym.Env):
     ) -> tuple[torch.Tensor, dict[str, Any]]:
         return self.vec_env.reset()
 
-    # A vector env: tensors, not scalars.
-    def step(  # pyright: ignore[reportIncompatibleMethodOverride]
-        self, actions: torch.Tensor | NDArray
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
+    def _prepare_actions(self, actions: torch.Tensor | NDArray) -> torch.Tensor:
         if not isinstance(actions, torch.Tensor):
             actions = torch.tensor(actions, dtype=torch.float32, device=self.sim_device)
         else:
@@ -291,13 +275,10 @@ class GenesisFlashSACWrapper(gym.Env):
         if actions.shape[0] == 1 and self.num_envs > 1:
             actions = actions.repeat(self.num_envs, 1)
 
-        actions = torch.clamp(actions, -self._clip_actions, self._clip_actions)
+        return torch.clamp(actions, -self._clip_actions, self._clip_actions)
 
-        obs, rew, terminated, truncated, vec_info = self.vec_env.step(actions)
-
-        rew = self.nonfinite_guard.step(rew, vec_info["end_cause"].nan)
-
-        infos = {"final_obs": vec_info["final_obs"]}
+    def _infos(self, vec_info: dict[str, Any]) -> dict[str, Any]:
+        infos: dict[str, Any] = {"final_obs": vec_info["final_obs"]}
 
         rew_dict = getattr(self.env, "rew_dict", None)
         if isinstance(rew_dict, dict):
@@ -309,8 +290,7 @@ class GenesisFlashSACWrapper(gym.Env):
                 infos[ENV_PREFIX + param_name] = val.mean().item() if isinstance(val, torch.Tensor) else float(val)
 
         infos["episode_info"] = summarize_per_env(vec_info["log"])
-
-        return obs, rew, terminated, truncated, infos
+        return infos
 
     def render(self):
         camera = getattr(self.env, "_floating_camera", None)
@@ -340,9 +320,6 @@ class GenesisFlashSACWrapper(gym.Env):
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.env, name)
-
-    def close(self):
-        self.vec_env.close()
 
 
 def full_clip_id(clip: str) -> str:

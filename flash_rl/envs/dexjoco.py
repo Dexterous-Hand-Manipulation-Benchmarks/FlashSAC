@@ -6,11 +6,10 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
-import gymnasium as gym
-import numpy as np
 import torch
 from omegaconf import DictConfig, OmegaConf
 
+from flash_rl.envs.contract_wrapper import ContractVecEnvWrapper
 from flash_rl.envs.dexmachina import RUN_CONFIG_FILENAME
 from flash_rl.envs.metric_names import (
     ENV_PREFIX,
@@ -25,7 +24,7 @@ from flash_rl.envs.metric_names import (
     NAN_RATE_METRIC,
     SUCCESS_METRIC,
 )
-from flash_rl.envs.nonfinite_reward import NonfiniteReward, NonfiniteRewardGuard
+from flash_rl.envs.nonfinite_reward import NonfiniteReward
 
 if TYPE_CHECKING:
     from dexjoco_env.eval_protocol import EvalScene
@@ -40,6 +39,8 @@ if TYPE_CHECKING:
 # Written next to config.yaml: the dexjoco_env checkout (commits, simulator, changes), the same on both sides.
 VERSIONS_FILENAME = "dexjoco_versions.json"
 REWARD_KEY = "reward"
+# DexJoCo actions are normalised to [-1, 1].
+ACTION_BOUND = 1.0
 # Keys of the pool's info["log"] that are not task progress, and the metric each is reported as.
 EPISODE_LOG_METRICS = {"success": SUCCESS_METRIC, "episode_length": EPISODE_LENGTH_METRIC, "nan": NAN_RATE_METRIC}
 
@@ -155,35 +156,37 @@ def check_task_spec(config: DexJocoEnvConfig, spec: "TaskSpec") -> None:
         )
 
 
-class DexJocoFlashSACWrapper(gym.Env[Any, Any]):
-    """Gymnasium wrapper around a DexJocoVecEnv: reduces the per-episode log to FlashSAC's metrics, refuses
-    non-finite observations and applies the non-finite reward policy."""
+class DexJocoFlashSACWrapper(ContractVecEnvWrapper["TorchVecEnv"]):
+    """Wrapper around a DexJocoVecEnv: reduces the per-episode log to FlashSAC's metrics, refuses non-finite
+    observations and applies the non-finite reward policy."""
 
     def __init__(self, pool: "DexJocoVecEnv", config: DexJocoEnvConfig) -> None:
-        super().__init__()
         check_task_spec(config, pool.spec)
+        super().__init__(
+            _training_env(pool, config.reward),
+            config.nonfinite_reward,
+            pool.device,
+            pool.obs_dim,
+            pool.action_dim,
+            ACTION_BOUND,
+        )
         self.pool = pool
-        self._env = _training_env(pool, config.reward)
-        self.num_envs = pool.num_envs
-        self.nonfinite_guard = NonfiniteRewardGuard(config.nonfinite_reward, pool.device, pool.num_envs)
-        self.num_obs = pool.obs_dim
-        self.num_actions = pool.action_dim
-        self.observation_space = gym.spaces.Box(low=-np.inf, high=np.inf, shape=(self.num_obs,), dtype=np.float32)
-        self.action_space = gym.spaces.Box(low=-1.0, high=1.0, shape=(self.num_actions,), dtype=np.float32)
 
     def reset(
         self, *, seed: int | None = None, options: dict[str, Any] | None = None
     ) -> tuple[torch.Tensor, dict[str, Any]]:
-        return self._env.reset(seed, options)
+        return self.vec_env.reset(seed, options)
 
-    def step(  # pyright: ignore[reportIncompatibleMethodOverride]  (vector env: tensors, not scalars)
-        self, action: torch.Tensor
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
-        obs, reward, terminated, truncated, pool_info = self._env.step(action)
-        final_obs = pool_info["final_obs"]
-        reward = self.nonfinite_guard.step(reward, pool_info["end_cause"].nan, obs, final_obs)
-        infos: dict[str, Any] = {"final_obs": final_obs, "episode_means": self._episode_means(pool_info)}
-        return obs, reward, terminated, truncated, infos
+    def _prepare_actions(self, actions: torch.Tensor) -> torch.Tensor:
+        return actions
+
+    def _observations_to_check(
+        self, obs: torch.Tensor, vec_info: dict[str, Any]
+    ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+        return obs, vec_info["final_obs"]
+
+    def _infos(self, vec_info: dict[str, Any]) -> dict[str, Any]:
+        return {"final_obs": vec_info["final_obs"], "episode_means": self._episode_means(vec_info)}
 
     def _episode_means(self, pool_info: Mapping[str, Any]) -> tuple[EpisodeMean, ...]:
         """Per metric the mean over the episodes that ended in this step, weighted by how many have a value: an
@@ -195,9 +198,6 @@ class DexJocoFlashSACWrapper(gym.Env[Any, Any]):
                 metric = EPISODE_LOG_METRICS.get(name, f"{ENV_PREFIX}{name}")
                 means.append(EpisodeMean(metric, values.nanmean().item(), episodes))
         return tuple(means)
-
-    def close(self) -> None:
-        self._env.close()
 
 
 def _training_env(pool: "DexJocoVecEnv", reward: TrainingReward) -> "TorchVecEnv":
