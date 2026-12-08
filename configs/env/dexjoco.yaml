@@ -38,3 +38,6 @@ env:
   # What the wrapper does with a non-finite reward: zero (replace NaN and +-inf entries by 0 and count them) or raise.
   # A non-finite observation or final observation stops the run in both modes.
   nonfinite_reward: 'raise'
+  # What the agent trains on: success (the task's reward, 1 on success) or staged (dexjoco_env's staged potential as a
+  # potential-based reward layer on top of it). Evaluation reports success either way.
+  reward: 'success'

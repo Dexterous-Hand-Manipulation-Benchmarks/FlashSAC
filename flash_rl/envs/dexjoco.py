@@ -2,6 +2,7 @@ import json
 import subprocess
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
+from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
@@ -32,11 +33,13 @@ if TYPE_CHECKING:
     from dexjoco_env.pool import DexJocoVecEnv
     from dexjoco_env.spec import TaskSpec
     from dexjoco_env.version import CheckoutState
+    from vecenv_contract import TorchVecEnv
 
     from flash_rl.agents.base_agent import BaseAgent
 
 # Written next to config.yaml: the dexjoco_env checkout (commits, simulator, changes), the same on both sides.
 VERSIONS_FILENAME = "dexjoco_versions.json"
+REWARD_KEY = "reward"
 # Keys of the pool's info["log"] that are not task progress, and the metric each is reported as.
 EPISODE_LOG_METRICS = {"success": SUCCESS_METRIC, "episode_length": EPISODE_LENGTH_METRIC, "nan": NAN_RATE_METRIC}
 
@@ -63,6 +66,24 @@ class RecordingUnsupported:
         )
 
 
+class TrainingReward(Enum):
+    """What FlashSAC trains on: the task's own reward (1 on success), or the staged reward layer on top of it."""
+
+    SUCCESS = "success"
+    STAGED = "staged"
+
+    @classmethod
+    def from_hydra(cls, hydra_kwargs: Mapping[str, Any]) -> "TrainingReward":
+        value = hydra_kwargs[REWARD_KEY]
+        try:
+            return cls(value)
+        except ValueError:
+            raise ValueError(
+                f"env.{REWARD_KEY} is {value!r}, expected one of {[reward.value for reward in cls]}: 'success' trains "
+                "on the task's success reward, 'staged' on the potential-based staged reward of dexjoco_env."
+            ) from None
+
+
 @dataclass(frozen=True, slots=True)
 class DexJocoEnvConfig:
     """FlashSAC's DexJoCo settings, read once from the Hydra env kwargs; the checks that need no task spec run here."""
@@ -76,6 +97,7 @@ class DexJocoEnvConfig:
     num_eval_envs: int
     seed: int
     nonfinite_reward: NonfiniteReward
+    reward: TrainingReward
 
     @classmethod
     def from_hydra(cls, hydra_kwargs: Mapping[str, Any]) -> "DexJocoEnvConfig":
@@ -95,6 +117,7 @@ class DexJocoEnvConfig:
             num_eval_envs=int(hydra_kwargs["num_eval_envs"]),
             seed=int(hydra_kwargs["seed"]),
             nonfinite_reward=NonfiniteReward.from_hydra(hydra_kwargs),
+            reward=TrainingReward.from_hydra(hydra_kwargs),
         )
         _check_n_step(int(hydra_kwargs["n_step"]), bool(hydra_kwargs["use_effective_gamma"]))
         if not config.bootstrap_on_timeout:
@@ -140,6 +163,7 @@ class DexJocoFlashSACWrapper(gym.Env[Any, Any]):
         super().__init__()
         check_task_spec(config, pool.spec)
         self.pool = pool
+        self._env = _training_env(pool, config.reward)
         self.num_envs = pool.num_envs
         self.nonfinite_guard = NonfiniteRewardGuard(config.nonfinite_reward, pool.device, pool.num_envs)
         self.num_obs = pool.obs_dim
@@ -150,12 +174,12 @@ class DexJocoFlashSACWrapper(gym.Env[Any, Any]):
     def reset(
         self, *, seed: int | None = None, options: dict[str, Any] | None = None
     ) -> tuple[torch.Tensor, dict[str, Any]]:
-        return self.pool.reset(seed, options)
+        return self._env.reset(seed, options)
 
     def step(  # pyright: ignore[reportIncompatibleMethodOverride]  (vector env: tensors, not scalars)
         self, action: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
-        obs, reward, terminated, truncated, pool_info = self.pool.step(action)
+        obs, reward, terminated, truncated, pool_info = self._env.step(action)
         final_obs = pool_info["final_obs"]
         reward = self.nonfinite_guard.step(reward, pool_info["end_cause"].nan, obs, final_obs)
         infos: dict[str, Any] = {"final_obs": final_obs, "episode_means": self._episode_means(pool_info)}
@@ -173,7 +197,23 @@ class DexJocoFlashSACWrapper(gym.Env[Any, Any]):
         return tuple(means)
 
     def close(self) -> None:
-        self.pool.close()
+        self._env.close()
+
+
+def _training_env(pool: "DexJocoVecEnv", reward: TrainingReward) -> "TorchVecEnv":
+    if reward is TrainingReward.SUCCESS:
+        return pool
+    from dexjoco_env.staged_reward import STAGED_POTENTIALS, SUCCESS_SCALE  # noqa: PLC0415  (optional dependency)
+    from vecenv_contract.shaping import PotentialShaping  # noqa: PLC0415
+
+    if pool.spec.task not in STAGED_POTENTIALS:
+        raise ValueError(
+            f"env.{REWARD_KEY} is 'staged', but dexjoco_env defines no staged potential for the task "
+            f"{pool.spec.task!r} (it has {sorted(STAGED_POTENTIALS)}). Train on env.{REWARD_KEY}=success, or add one "
+            "to dexjoco_env.staged_reward."
+        )
+    # The task's gamma, which check_task_spec has made the run's gamma: shaping with another discount pays for waiting.
+    return PotentialShaping(pool, STAGED_POTENTIALS[pool.spec.task], pool.spec.gamma, SUCCESS_SCALE)
 
 
 def make_dexjoco_env(config: DexJocoEnvConfig, device: str) -> DexJocoFlashSACWrapper:
