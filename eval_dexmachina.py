@@ -57,6 +57,7 @@ Array = np.ndarray[Any, Any]
 # The evaluation never trains on the rewards it steps, so zeroing them cannot bias anything; saved run configs from
 # before the key existed lack it.
 EVAL_NONFINITE_REWARD = NonfiniteReward.ZERO
+# dexmachina's curriculum names this schedule "fixed" (envs/curriculum.py); it exports no constant for it.
 FIXED_SCHEDULE = "fixed"
 
 
@@ -589,7 +590,7 @@ def warn_if_step_is_ignored(uenv: Any, step: int | None) -> None:
         return
     print(
         f"[WARNING] --old-protocol evaluates with the '{FIXED_SCHEDULE}' curriculum schedule, whose gains follow the "
-        f"env's own step clock and ignore the epoch derived from --step ({step}). The assisted pass therefore runs "
+        f"env's own step clock and ignore the epoch derived from the --step you pass. The assisted pass therefore runs "
         "with the gains of the start of training, not of this checkpoint, and its eval/assisted/* numbers do not "
         "belong to this step. Evaluate without --old-protocol (needs env_spec.json and config.yaml in the run "
         "directory) unless the run has neither."

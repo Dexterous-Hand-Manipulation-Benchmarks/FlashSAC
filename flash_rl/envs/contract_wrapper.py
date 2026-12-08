@@ -15,7 +15,8 @@ VecEnvT = TypeVar("VecEnvT", bound="TorchVecEnv")
 
 class ContractVecEnvWrapper(gym.Env[Any, Any], ABC, Generic[VecEnvT]):
     """Gymnasium wrapper around a torch vector env of the shared contract: flat Box spaces, and the non-finite reward
-    policy applied to every step. Subclasses add their env's actions and infos."""
+    policy applied to every step. Subclasses implement `_prepare_actions` and `_infos` and may override
+    `_observations_to_check`."""
 
     def __init__(
         self,
