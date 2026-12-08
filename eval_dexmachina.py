@@ -57,6 +57,7 @@ Array = np.ndarray[Any, Any]
 # The evaluation never trains on the rewards it steps, so zeroing them cannot bias anything; saved run configs from
 # before the key existed lack it.
 EVAL_NONFINITE_REWARD = NonfiniteReward.ZERO
+FIXED_SCHEDULE = "fixed"
 
 
 def eval_env_kwargs(env_config: Mapping[str, Any]) -> dict[str, Any]:
@@ -581,6 +582,20 @@ def main(argv: Sequence[str] | None = None) -> None:
     run_benchmark(args)
 
 
+def warn_if_step_is_ignored(uenv: Any, step: int | None) -> None:
+    """Warns when the curriculum cannot be set to the epoch of `step`, so the first pass uses the start gains."""
+    curriculum = getattr(uenv, "curriculum", None)
+    if curriculum is None or curriculum.schedule != FIXED_SCHEDULE:
+        return
+    print(
+        f"[WARNING] --old-protocol evaluates with the '{FIXED_SCHEDULE}' curriculum schedule, whose gains follow the "
+        f"env's own step clock and ignore the epoch derived from --step ({step}). The assisted pass therefore runs "
+        "with the gains of the start of training, not of this checkpoint, and its eval/assisted/* numbers do not "
+        "belong to this step. Evaluate without --old-protocol (needs env_spec.json and config.yaml in the run "
+        "directory) unless the run has neither."
+    )
+
+
 def run_old_protocol(args: argparse.Namespace) -> None:
     if args.video:
         enable_video_recording()
@@ -616,6 +631,8 @@ def run_old_protocol(args: argparse.Namespace) -> None:
     obj_name = clip_str.split("-")[0]
     log_payload: dict[str, Any] = {}
     target_obj = uenv.objects[uenv.object_names[0]] if (hasattr(uenv, "objects") and uenv.object_names) else None
+
+    warn_if_step_is_ignored(uenv, args.step)
 
     # PASS 1: ASSISTED EVALUATION (eval/assisted/*)
     if hasattr(uenv, "set_curriculum") and args.step is not None:
