@@ -147,6 +147,10 @@ unfixable = []
 # A local W&B run folder `wandb/` would otherwise make ruff sort `import wandb` as first-party.
 known-third-party = ["wandb"]
 
+[tool.ruff.lint.per-file-ignores]
+# train.py sets environment variables and imports genesis before its other imports on purpose (see the comments there).
+"train.py" = ["E402"]
+
 [tool.ruff.format]
 # Like Black, use double quotes for strings.
 quote-style = "double"
