@@ -143,6 +143,10 @@ ignore = ["F403"]
 fixable = ["ALL"]
 unfixable = []
 
+[tool.ruff.lint.isort]
+# A local W&B run folder `wandb/` would otherwise make ruff sort `import wandb` as first-party.
+known-third-party = ["wandb"]
+
 [tool.ruff.format]
 # Like Black, use double quotes for strings.
 quote-style = "double"
