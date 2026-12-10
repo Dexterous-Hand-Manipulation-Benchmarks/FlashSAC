@@ -62,7 +62,6 @@ from flash_rl.envs.metric_names import NONFINITE_REWARD_COUNT_TOTAL_METRIC, TRAC
 from flash_rl.evaluation import evaluate, record_video
 from flash_rl.types import NDArray, Tensor
 
-
 try:  # unified W&B logging when run from the dexhand-bench umbrella repo
     from dexhand_bench.wandb_logger import UniversalLogger
 except ModuleNotFoundError as e:
@@ -186,7 +185,9 @@ def run(args: argparse.Namespace) -> None:
             save_wandb_run_id(Path(save_path_base), logger.run.id)
     elif cfg.env.env_type == "dexjoco":
         check_env_step_count(int(cfg.num_env_steps), int(cfg.num_train_envs))
-        dexjoco_config = DexJocoEnvConfig.from_hydra(cast(dict[str, Any], OmegaConf.to_container(cfg.env, resolve=True)))
+        dexjoco_config = DexJocoEnvConfig.from_hydra(
+            cast(dict[str, Any], OmegaConf.to_container(cfg.env, resolve=True))
+        )
         save_dexjoco_run_files(cfg, dexjoco_config, Path(save_path_base))
         if isinstance(logger, WandbTrainerLogger):
             save_wandb_run_id(Path(save_path_base), logger.run.id)
