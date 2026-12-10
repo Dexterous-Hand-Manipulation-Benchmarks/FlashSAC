@@ -45,6 +45,7 @@ NAN_END_FRAC_METRIC = f"{TRAIN_PREFIX}nan_end_frac"
 SUCCESS_METRIC = f"{TRAIN_PREFIX}success"
 EPISODE_LENGTH_METRIC = f"{TRAIN_PREFIX}ep_length"
 NAN_RATE_METRIC = f"{TRAIN_PREFIX}nan_rate"  # per ended episode; nan_end_frac above is per env step
+RETURN_METRIC = f"{TRAIN_PREFIX}return"  # sum of the rewards the agent trains on, per ended episode
 # Evaluation metrics: the dexjoco ones are not mapped to DexMachina's metrics by the benchmark logger (success_rate,
 # eval/success_5cm are); return and length use the shared names.
 EVAL_SUCCESS_METRIC = f"{EVAL_PREFIX}dexjoco_success"

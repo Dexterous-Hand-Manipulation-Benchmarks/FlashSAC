@@ -22,6 +22,7 @@ from flash_rl.envs.metric_names import (
     EVAL_SUCCESS_METRIC,
     FINAL_METRIC_SUFFIX,
     NAN_RATE_METRIC,
+    RETURN_METRIC,
     SUCCESS_METRIC,
 )
 from flash_rl.envs.nonfinite_reward import NonfiniteReward
@@ -171,11 +172,29 @@ class DexJocoFlashSACWrapper(ContractVecEnvWrapper["TorchVecEnv"]):
             ACTION_BOUND,
         )
         self.pool = pool
+        self._episode_returns = torch.zeros(self.num_envs, device=pool.device)
 
     def reset(
         self, *, seed: int | None = None, options: dict[str, Any] | None = None
     ) -> tuple[torch.Tensor, dict[str, Any]]:
         return self.vec_env.reset(seed, options)
+
+    def step(  # pyright: ignore[reportIncompatibleMethodOverride]  (vector env: tensors, not scalars)
+        self, action: Any
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
+        obs, reward, terminated, truncated, infos = super().step(action)
+        infos["episode_means"] += self._ended_episode_returns(reward, terminated | truncated)
+        return obs, reward, terminated, truncated, infos
+
+    def _ended_episode_returns(self, reward: torch.Tensor, ended: torch.Tensor) -> tuple[EpisodeMean, ...]:
+        """Adds the trained reward of this step to each env's episode return and reports and resets the ended ones."""
+        self._episode_returns += reward
+        episodes = int(ended.sum())
+        if episodes == 0:
+            return ()
+        mean_return = self._episode_returns[ended].mean().item()
+        self._episode_returns[ended] = 0.0
+        return (EpisodeMean(RETURN_METRIC, mean_return, episodes),)
 
     def _prepare_actions(self, actions: torch.Tensor) -> torch.Tensor:
         return actions
