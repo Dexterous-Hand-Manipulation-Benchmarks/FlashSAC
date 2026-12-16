@@ -42,6 +42,11 @@ VERSIONS_FILENAME = "dexjoco_versions.json"
 REWARD_KEY = "reward"
 # DexJoCo actions are normalised to [-1, 1].
 ACTION_BOUND = 1.0
+# Discount of the staged reward's shaping term, not the agent's gamma. With the agent's gamma the shaped return of an
+# episode without a success telescopes to -Phi(s0) for every policy, so holding a stage pays nothing lasting; with 1
+# every step spent at a stage pays (1 - gamma) * Phi. Holding a high potential becomes paid, which policy invariance
+# forbids: an experiment against the matched discount, not a fix.
+SHAPING_DISCOUNT = 1.0
 # Keys of the pool's info["log"] that are not task progress, and the metric each is reported as.
 EPISODE_LOG_METRICS = {"success": SUCCESS_METRIC, "episode_length": EPISODE_LENGTH_METRIC, "nan": NAN_RATE_METRIC}
 
@@ -231,8 +236,7 @@ def _training_env(pool: "DexJocoVecEnv", reward: TrainingReward) -> "TorchVecEnv
             f"{pool.spec.task!r} (it has {sorted(STAGED_POTENTIALS)}). Train on env.{REWARD_KEY}=success, or add one "
             "to dexjoco_env.staged_reward."
         )
-    # The task's gamma, which check_task_spec has made the run's gamma: shaping with another discount pays for waiting.
-    return PotentialShaping(pool, STAGED_POTENTIALS[pool.spec.task], pool.spec.gamma, SUCCESS_SCALE)
+    return PotentialShaping(pool, STAGED_POTENTIALS[pool.spec.task], SHAPING_DISCOUNT, SUCCESS_SCALE)
 
 
 def make_dexjoco_env(config: DexJocoEnvConfig, device: str) -> DexJocoFlashSACWrapper:
