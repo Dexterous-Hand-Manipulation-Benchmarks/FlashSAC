@@ -225,7 +225,7 @@ def make_dexjoco_env(config: DexJocoEnvConfig, device: str) -> DexJocoFlashSACWr
     )
     try:
         return DexJocoFlashSACWrapper(pool, config)
-    except ValueError:
+    except BaseException:
         pool.close()
         raise
 
