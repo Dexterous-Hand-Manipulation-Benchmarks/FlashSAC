@@ -648,4 +648,10 @@ class FlashSACAgent(BaseAgent[FlashSACConfig]):
         print(f"\033[32m[FlashSAC]\033[0m Successfully loaded replay buffer from {path}.")
 
     def get_metrics(self) -> dict[str, Any]:
-        return {}
+        if self.reward_normalizer is None:
+            return {}
+        return {
+            "flash_sac/reward_G_r_max": self.reward_normalizer.G_r_max.item(),
+            "flash_sac/reward_return_var": self.reward_normalizer.G_rms.var.item(),
+            "flash_sac/reward_scale": self.reward_normalizer.reward_scale().item(),
+        }

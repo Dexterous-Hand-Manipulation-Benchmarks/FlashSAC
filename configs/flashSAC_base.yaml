@@ -37,7 +37,7 @@ updates_per_interaction_step: 1
 num_update_steps: ${eval:'${num_interaction_steps} * (${updates_per_interaction_step})'}
 
 evaluation_per_interaction_step: ${eval:'int(${num_interaction_steps} /10)'}  # evaluation frequency per interaction step.
-metrics_per_interaction_step: ${eval:'int(${num_interaction_steps} /10)'}     # log metrics per interaction step.
+metrics_per_interaction_step: ${logging_per_interaction_step}                  # log metrics per interaction step.
 recording_per_interaction_step: ${eval:'int(${num_interaction_steps} /1)'}    # video recording frequency per interaction step.
 logging_per_interaction_step: ${eval:'int(${num_interaction_steps} /100)'}    # logging frequency per interaction step.
 save_checkpoint_per_interaction_step: ${eval:'int(${num_interaction_steps})'} # saving agent checkpoint per interaction step.

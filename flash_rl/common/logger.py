@@ -59,6 +59,7 @@ METRIC_MAPPING: dict[str, str] = {
     "critic_loss": "train/critic_loss",
     "actor/mean_action": "flash_sac/mean_action",
     "critic/max_entropy_bonus": "flash_sac/max_entropy_bonus",
+    "temperature/value": "flash_sac/temperature",
 
     # System
     "fps/total": "perf/fps",

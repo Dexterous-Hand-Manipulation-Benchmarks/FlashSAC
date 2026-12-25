@@ -21,6 +21,17 @@ def _update_reward_stats(
     return new_G_r, new_G_r_max
 
 
+def _reward_denominator(
+    G_var: torch.Tensor,
+    G_r_max: torch.Tensor,
+    G_max: float,
+    eps: float,
+) -> torch.Tensor:
+    var_denominator = torch.sqrt(G_var + eps)
+    min_required_denominator = G_r_max / G_max
+    return torch.maximum(var_denominator, min_required_denominator)
+
+
 @torch.compile
 def _scale_reward(
     rewards: torch.Tensor,
@@ -29,10 +40,7 @@ def _scale_reward(
     G_max: float,
     eps: float,
 ) -> torch.Tensor:
-    var_denominator = torch.sqrt(G_var + eps)
-    min_required_denominator = G_r_max / G_max
-    denominator = torch.maximum(var_denominator, min_required_denominator)
-    return rewards / denominator
+    return rewards / _reward_denominator(G_var, G_r_max, G_max, eps)
 
 
 @torch.compile
@@ -111,6 +119,10 @@ class RewardNormalizer:
             gamma=self.gamma,
         )
         self.G_rms.update(self.G_r)
+
+    def reward_scale(self) -> torch.Tensor:
+        """The divisor that normalize_rewards applies with the current statistics."""
+        return _reward_denominator(self.G_rms.var, self.G_r_max, self.G_max, self.epsilon)
 
     def normalize_rewards(self, rewards: torch.Tensor) -> torch.Tensor:
         normalized_rewards = _scale_reward(

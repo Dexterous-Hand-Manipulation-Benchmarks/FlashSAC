@@ -6,6 +6,9 @@ from torch.amp.grad_scaler import GradScaler
 from flash_rl.agents.utils.network import Network
 from flash_rl.buffers import Batch
 
+# A target counts as clipped only this far outside the support, so that rounding at its edges does not count.
+CLIP_TOLERANCE_BIN_WIDTHS = 0.1
+
 
 def add_prefix_to_keys(d: dict[str, Any], prefix: str) -> dict[str, Any]:
     return {f"{prefix}/{k}": v for k, v in d.items()}
@@ -79,6 +82,36 @@ def _compute_categorical_td_target(
     target_probs.scatter_add_(1, upper, m_u)
 
     return target_probs
+
+
+def _clipped_target_mass(
+    target_log_probs: torch.Tensor,  # (B, num_bins)
+    reward: torch.Tensor,  # (B,)
+    done: torch.Tensor,  # (B,)
+    actor_entropy: torch.Tensor,  # (B,)
+    gamma: Any,
+    num_bins: int,
+    min_v: float,
+    max_v: float,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Batch mean of the target probability that the projection clips at min_v and at max_v (diagnostic only).
+
+    Repeats the target values of _compute_categorical_td_target, which is compiled and returns only the projection.
+    A NaN target counts on neither side, although the projection moves it to min_v.
+    """
+    if isinstance(gamma, torch.Tensor):
+        gamma = gamma.reshape(-1, 1)
+    bin_values = torch.linspace(
+        min_v, max_v, num_bins, device=target_log_probs.device, dtype=target_log_probs.dtype
+    ).view(1, -1)
+    target_bin_values = reward.reshape(-1, 1) + gamma * (bin_values - actor_entropy.reshape(-1, 1)) * (
+        1.0 - done.reshape(-1, 1)
+    )
+    tolerance = CLIP_TOLERANCE_BIN_WIDTHS * (max_v - min_v) / (num_bins - 1)
+    probs = target_log_probs.exp()
+    low = (probs * (target_bin_values < min_v - tolerance)).sum(dim=-1).mean()
+    high = (probs * (target_bin_values > max_v + tolerance)).sum(dim=-1).mean()
+    return low, high
 
 
 def update_actor(
@@ -240,6 +273,16 @@ def update_critic(
                 min_v=min_v,
                 max_v=max_v,
             )
+            clipped_low, clipped_high = _clipped_target_mass(
+                target_log_probs=next_q_log_probs,
+                reward=batch["reward"],  # type: ignore
+                done=batch["terminated"],  # type: ignore
+                actor_entropy=next_actor_entropy,
+                gamma=gamma_target,
+                num_bins=num_bins,
+                min_v=min_v,
+                max_v=max_v,
+            )
             max_entropy_bonus = next_actor_entropy.max()
 
         # Compute predicted q-value
@@ -277,6 +320,8 @@ def update_critic(
         "max_entropy_bonus": max_entropy_bonus,
     }
     update_info = add_prefix_to_keys(update_info, "critic")
+    update_info["flash_sac/target_clipped_low"] = clipped_low
+    update_info["flash_sac/target_clipped_high"] = clipped_high
 
     return update_info
 
