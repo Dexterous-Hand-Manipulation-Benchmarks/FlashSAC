@@ -14,8 +14,8 @@ def add_prefix_to_keys(d: dict[str, Any], prefix: str) -> dict[str, Any]:
     return {f"{prefix}/{k}": v for k, v in d.items()}
 
 
-@torch.compile
-def _select_min_q_log_probs(
+# The _eager functions are also for the replay probe, which must not call compiled ones.
+def _select_min_q_log_probs_eager(
     next_qs: torch.Tensor,  # (2, B)
     next_q_log_probs: torch.Tensor,  # (2, B, num_bins)
 ) -> torch.Tensor:
@@ -32,8 +32,10 @@ def _select_min_q_log_probs(
     return selected
 
 
-@torch.compile
-def _compute_categorical_td_target(
+_select_min_q_log_probs = torch.compile(_select_min_q_log_probs_eager)
+
+
+def _compute_categorical_td_target_eager(
     target_log_probs: torch.Tensor,  # (B, num_bins)
     reward: torch.Tensor,  # (B,)
     done: torch.Tensor,  # (B,)
@@ -82,6 +84,9 @@ def _compute_categorical_td_target(
     target_probs.scatter_add_(1, upper, m_u)
 
     return target_probs
+
+
+_compute_categorical_td_target = torch.compile(_compute_categorical_td_target_eager)
 
 
 def _clipped_target_mass(

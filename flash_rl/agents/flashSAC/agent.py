@@ -14,6 +14,7 @@ from flash_rl.agents.flashSAC.network import (
     FlashSACDoubleCritic,
     FlashSACTemperature,
 )
+from flash_rl.agents.flashSAC.replay_probe import ReplayProbe
 from flash_rl.agents.flashSAC.update import (
     update_actor,
     update_critic,
@@ -88,6 +89,10 @@ class FlashSACConfig:
     independent_env_noise: bool
     target_entropy_mode: str
     normalize_observation: bool
+
+    # Rows per age stratum of the replay probe (diagnostic, see replay_probe.py); 0 is off. Has a default, so that
+    # the saved configs of older runs still load.
+    replay_probe_rows: int = 0
 
 
 def _init_flashsac_networks(
@@ -385,6 +390,8 @@ class FlashSACAgent(BaseAgent[FlashSACConfig]):
             temp_target_entropy = -float(self._action_dim)
         else:
             temp_target_entropy = 0.5 * self._action_dim * math.log(2 * math.pi * math.e * cfg.temp_target_sigma**2)
+        if cfg.replay_probe_rows < 0:
+            raise ValueError(f"agent.replay_probe_rows must be 0 (off) or positive, not {cfg.replay_probe_rows}.")
         compile_mode = _resolve_compile_mode(cfg.compile_mode)
         cfg = replace(cfg, temp_target_entropy=temp_target_entropy, compile_mode=compile_mode)
 
@@ -467,6 +474,10 @@ class FlashSACAgent(BaseAgent[FlashSACConfig]):
             device_type=self._cfg.buffer_device_type,
         )
 
+        self._replay_probe = None
+        if self._cfg.replay_probe_rows > 0:
+            self._replay_probe = ReplayProbe(rows=self._cfg.replay_probe_rows, seed=self._cfg.seed)
+
     def sample_actions(
         self,
         interaction_step: int,
@@ -528,9 +539,8 @@ class FlashSACAgent(BaseAgent[FlashSACConfig]):
     def can_start_training(self) -> bool:
         return self._replay_buffer.can_sample()
 
-    def update(self) -> dict[str, Any]:
-        batch = cast(dict[str, torch.Tensor], self._replay_buffer.sample())
-
+    def _prepare_batch(self, batch: dict[str, torch.Tensor], compiled: bool = True) -> dict[str, torch.Tensor]:
+        """A sampled batch as the update takes it. With compiled=False no compiled function is called."""
         for k, v in batch.items():
             batch[k] = v.to(self._device, non_blocking=True)
 
@@ -554,7 +564,15 @@ class FlashSACAgent(BaseAgent[FlashSACConfig]):
         if self._cfg.normalize_reward:
             assert self.reward_normalizer is not None
             # batch["unnormalized_reward"] = batch["reward"].clone()
-            batch["reward"] = self.reward_normalizer.normalize_rewards(batch["reward"])
+            if compiled:
+                batch["reward"] = self.reward_normalizer.normalize_rewards(batch["reward"])
+            else:
+                batch["reward"] = batch["reward"] / self.reward_normalizer.reward_scale()
+
+        return batch
+
+    def update(self) -> dict[str, Any]:
+        batch = self._prepare_batch(cast(dict[str, torch.Tensor], self._replay_buffer.sample()))
 
         # Update step
         _update_info = _update_networks(
@@ -648,10 +666,24 @@ class FlashSACAgent(BaseAgent[FlashSACConfig]):
         print(f"\033[32m[FlashSAC]\033[0m Successfully loaded replay buffer from {path}.")
 
     def get_metrics(self) -> dict[str, Any]:
-        if self.reward_normalizer is None:
-            return {}
-        return {
-            "flash_sac/reward_G_r_max": self.reward_normalizer.G_r_max.item(),
-            "flash_sac/reward_return_var": self.reward_normalizer.G_rms.var.item(),
-            "flash_sac/reward_scale": self.reward_normalizer.reward_scale().item(),
-        }
+        metrics: dict[str, Any] = {}
+        if self.reward_normalizer is not None:
+            metrics = {
+                "flash_sac/reward_G_r_max": self.reward_normalizer.G_r_max.item(),
+                "flash_sac/reward_return_var": self.reward_normalizer.G_rms.var.item(),
+                "flash_sac/reward_scale": self.reward_normalizer.reward_scale().item(),
+            }
+        if self._replay_probe is not None:
+            metrics.update(
+                self._replay_probe.metrics(
+                    buffer=self._replay_buffer,
+                    prepare_batch=lambda batch: self._prepare_batch(batch, compiled=False),
+                    actor=self._actor,
+                    critic=self._critic,
+                    target_critic=self._target_critic,
+                    temperature=self._temperature,
+                    gamma=self._cfg.gamma,
+                    n_step=self._cfg.n_step,
+                )
+            )
+        return metrics

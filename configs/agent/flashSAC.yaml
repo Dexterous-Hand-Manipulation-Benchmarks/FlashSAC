@@ -62,3 +62,5 @@ actor_init_std: 0.3
 independent_env_noise: true
 target_entropy_mode: 'sac_heuristic'
 normalize_observation: true
+
+replay_probe_rows: 0   # >0: log the critic TD error on that many rows per replay age stratum (replay_probe.py)
